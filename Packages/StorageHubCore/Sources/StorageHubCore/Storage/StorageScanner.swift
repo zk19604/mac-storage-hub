@@ -158,10 +158,20 @@ public actor StorageScanner {
 public struct ScanSnapshot: Codable, Sendable, Equatable {
     public var date: Date
     public var targets: [TargetScan]
+    public var artifacts: [ProjectArtifact]
 
-    public init(date: Date, targets: [TargetScan]) {
+    public init(date: Date, targets: [TargetScan], artifacts: [ProjectArtifact] = []) {
         self.date = date
         self.targets = targets
+        self.artifacts = artifacts
+    }
+
+    // Older cache files have no artifacts key.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = try c.decode(Date.self, forKey: .date)
+        targets = try c.decode([TargetScan].self, forKey: .targets)
+        artifacts = try c.decodeIfPresent([ProjectArtifact].self, forKey: .artifacts) ?? []
     }
 }
 
