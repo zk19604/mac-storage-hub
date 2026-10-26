@@ -121,6 +121,10 @@ public actor StorageScanner {
                 if spec.executable == "docker" {
                     return TargetScan(id: target.id, state: .unavailable("Docker not running"), scannedAt: now)
                 }
+                // Without Xcode, /usr/bin/xcrun exists but can't find simctl. That means "no Xcode", not a fault.
+                if spec.executable == "xcrun" {
+                    return TargetScan(id: target.id, state: .notFound("Xcode is not installed"), scannedAt: now)
+                }
                 let reason = result.stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? "\(spec.executable) failed"
                 return TargetScan(id: target.id, state: .failed(reason), scannedAt: now)
             }

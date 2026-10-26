@@ -13,6 +13,12 @@ struct StorageHubApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        Window("StorageHub", id: "main") {
+            MainWindowView()
+                .environment(model)
+        }
+        .defaultSize(width: 900, height: 620)
+
         Settings {
             SettingsView()
                 .environment(model)

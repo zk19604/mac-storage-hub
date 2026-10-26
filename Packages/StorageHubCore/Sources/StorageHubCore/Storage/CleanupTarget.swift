@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Category: String, Sendable, Codable, CaseIterable {
+public enum TargetCategory: String, Sendable, Codable, CaseIterable {
     case xcode, javascript, python, docker, devtools, system, projectArtifacts
 
     public var displayName: String {
@@ -71,7 +71,7 @@ public struct CleanupTarget: Identifiable, Sendable {
     /// Stable snake_case contract with the history DB and the AI layer. Never rename without a migration.
     public let id: String
     public let name: String
-    public let category: Category
+    public let category: TargetCategory
     public let risk: RiskTier
     /// Plain English: what this is and what happens if it's removed.
     public let explanation: String
@@ -82,7 +82,7 @@ public struct CleanupTarget: Identifiable, Sendable {
     public let runningGuard: String?
 
     public init(
-        id: String, name: String, category: Category, risk: RiskTier, explanation: String,
+        id: String, name: String, category: TargetCategory, risk: RiskTier, explanation: String,
         detection: Detection, cleanAction: CleanAction,
         requiresFullDiskAccess: Bool = false, runningGuard: String? = nil
     ) {

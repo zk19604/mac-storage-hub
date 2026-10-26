@@ -1,43 +1,349 @@
+import AppKit
 import Foundation
 import Observation
 import StorageHubCore
 
-/// Shared app state. Polls free space at most once a minute; no faster timers anywhere.
+enum AppSheet: Identifiable {
+    case preview, onboarding
+    var id: Self { self }
+}
+
+/// Lets the Cleaner's re-measure closure look up targets without touching the main actor.
+private final class TargetBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var targets: [String: CleanupTarget] = [:]
+    func set(_ list: [CleanupTarget]) { lock.withLock { targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) } }
+    func get(_ id: String) -> CleanupTarget? { lock.withLock { targets[id] } }
+}
+
+/// Shared app state. Heavy work runs in Core actors; this class only holds results for the UI.
 @MainActor
 @Observable
 final class AppModel {
+    // Disk
     private(set) var diskSpace: DiskSpace?
     private(set) var diskError: String?
 
-    @ObservationIgnored private let service: DiskSpaceService
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    // Scan results
+    private(set) var targets: [CleanupTarget] = TargetRegistry.staticTargets()
+    private(set) var scans: [String: TargetScan] = [:]
+    private(set) var artifacts: [ProjectArtifact] = []
+    private(set) var lastScanDate: Date?
+    private(set) var isScanning = false
+    private(set) var scanFraction = 0.0
+    private(set) var scanLabel = ""
+    private(set) var fdaStatus: FullDiskAccessStatus = .unknown
 
-    init(service: DiskSpaceService = VolumeDiskSpaceService()) {
-        self.service = service
-        refresh()
+    // Selection
+    var selectedTargetIDs: Set<String> = []
+    var selectedArtifactIDs: Set<String> = []
+
+    // Cleaning
+    var sheet: AppSheet?
+    private(set) var plan: CleanPlan?
+    private(set) var report: CleanReport?
+    private(set) var liveResults: [ItemResult] = []
+    private(set) var currentItemName: String?
+    private(set) var isPreparingPlan = false
+    private(set) var isCleaning = false
+
+    // History
+    private(set) var history: [CleanLogEntry] = []
+    private(set) var totalReclaimed: Int64 = 0
+
+    let settings = AppSettings()
+
+    @ObservationIgnored private let paths = AppPaths.standard()
+    @ObservationIgnored private let home = FileManager.default.homeDirectoryForCurrentUser
+    @ObservationIgnored private let fs = LocalFileSystem()
+    @ObservationIgnored private let disk = VolumeDiskSpaceService()
+    @ObservationIgnored private let running = RunningApps()
+    @ObservationIgnored private let targetBox = TargetBox()
+    @ObservationIgnored private let scanner: StorageScanner
+    @ObservationIgnored private let artifactScanner: ProjectArtifactScanner
+    @ObservationIgnored private let cleaner: Cleaner
+    @ObservationIgnored private let log: CleanLog
+    @ObservationIgnored private let cache: ScanCacheStore
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var cleanTask: Task<Void, Never>?
+
+    init() {
+        let runner = LocalProcessRunner()
+        let scanner = StorageScanner(fs: fs, runner: runner)
+        let box = targetBox
+        self.scanner = scanner
+        artifactScanner = ProjectArtifactScanner(fs: fs)
+        log = CleanLog(url: paths.cleanLog)
+        cache = ScanCacheStore(url: paths.scanCache)
+        cleaner = Cleaner(
+            fs: fs, runner: runner, safety: PathSafety(home: home, fs: fs), log: log, disk: disk, running: running,
+            remeasure: { id in
+                guard let target = box.get(id) else { return nil }
+                return await scanner.measure(target).bytes
+            })
+        targetBox.set(targets)
+        refreshDisk()
         startPolling()
+        Task { await loadCachedState() }
     }
+
+    // MARK: - Derived
 
     var menuBarTitle: String {
-        guard let diskSpace else { return "--" }
-        return ByteFormat.string(diskSpace.availableBytes)
+        diskSpace.map { ByteFormat.string($0.availableBytes) } ?? "--"
     }
 
-    func refresh() {
+    var visibleTargets: [CleanupTarget] { targets }
+
+    func scan(for target: CleanupTarget) -> TargetScan? { scans[target.id] }
+
+    /// Targets that can be selected: measured, cleanable, something to reclaim.
+    func isSelectable(_ target: CleanupTarget) -> Bool {
+        guard target.risk != .manual, let scan = scans[target.id], scan.state == .ok, scan.bytes > 0 else { return false }
+        if case .none = target.cleanAction { return false }
+        return true
+    }
+
+    var safeReclaimableBytes: Int64 {
+        targets.filter { $0.risk == .safe && isSelectable($0) }.reduce(0) { $0 + (scans[$1.id]?.bytes ?? 0) }
+    }
+
+    var totalReclaimableBytes: Int64 {
+        targets.filter(isSelectable).reduce(0) { $0 + (scans[$1.id]?.bytes ?? 0) } + artifacts.reduce(0) { $0 + $1.bytes }
+    }
+
+    var selectedBytes: Int64 {
+        let t = targets.filter { selectedTargetIDs.contains($0.id) && isSelectable($0) }.reduce(0) { $0 + (scans[$1.id]?.bytes ?? 0) }
+        let a = artifacts.filter { selectedArtifactIDs.contains($0.id) }.reduce(0) { $0 + $1.bytes }
+        return t + a
+    }
+
+    var selectionCount: Int {
+        targets.filter { selectedTargetIDs.contains($0.id) && isSelectable($0) }.count
+            + artifacts.filter { selectedArtifactIDs.contains($0.id) }.count
+    }
+
+    var needsFullDiskAccess: Bool {
+        scans.values.contains { $0.state == .needsFullDiskAccess }
+    }
+
+    // MARK: - Disk
+
+    func refreshDisk() {
         do {
-            diskSpace = try service.current()
+            diskSpace = try disk.current()
             diskError = nil
         } catch {
             diskError = error.localizedDescription
         }
     }
 
+    /// Once a minute, and never faster.
     private func startPolling() {
-        refreshTask = Task { [weak self] in
+        pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
-                self?.refresh()
+                self?.refreshDisk()
             }
         }
+    }
+
+    // MARK: - Startup
+
+    private func loadCachedState() async {
+        if let snapshot = await cache.load() {
+            apply(snapshot.targets, snapshot.artifacts, date: snapshot.date, preselect: true)
+        }
+        await reloadHistory()
+        refreshFDA()
+    }
+
+    func presentOnboardingIfNeeded() {
+        if !settings.onboardingCompleted, sheet == nil { sheet = .onboarding }
+    }
+
+    func refreshFDA() {
+        fdaStatus = FullDiskAccess.check(fs: fs, home: home)
+    }
+
+    // MARK: - Scan
+
+    func startScan() {
+        guard !isScanning else { return }
+        scanTask = Task { await runScan() }
+    }
+
+    func cancelScan() { scanTask?.cancel() }
+
+    private func runScan() async {
+        isScanning = true
+        scanFraction = 0
+        scanLabel = "Checking caches…"
+        running.refresh()
+        refreshFDA()
+
+        let dynamic = TargetRegistry.libraryCacheTargets(
+            context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+        let all = TargetRegistry.staticTargets() + dynamic
+        targetBox.set(all)
+
+        let scanResults = await scanner.scan(all) { [weak self] progress in
+            Task { @MainActor in
+                self?.scanFraction = 0.6 * Double(progress.completed) / Double(max(1, progress.total))
+                self?.scanLabel = "Checking caches… \(progress.completed)/\(progress.total)"
+            }
+        }
+        var found: [ProjectArtifact] = []
+        if !Task.isCancelled {
+            scanLabel = "Scanning projects…"
+            let config = ArtifactScanConfig(
+                roots: settings.projectRoots.map { URL(fileURLWithPath: $0) },
+                staleDays: settings.staleDays, minimumBytes: 512 * 1024)
+            found = await artifactScanner.scan(config) { [weak self] progress in
+                Task { @MainActor in
+                    self?.scanFraction = 0.6 + 0.4 * Double(progress.completed) / Double(max(1, progress.total))
+                }
+            }
+        }
+
+        if Task.isCancelled {
+            isScanning = false
+            scanLabel = "Scan cancelled"
+            return
+        }
+        let now = Date()
+        targets = all
+        apply(scanResults, found, date: now, preselect: true)
+        await cache.save(ScanSnapshot(date: now, targets: scanResults, artifacts: found))
+        scanFraction = 1
+        isScanning = false
+        scanLabel = ""
+    }
+
+    private func apply(_ results: [TargetScan], _ found: [ProjectArtifact], date: Date, preselect: Bool) {
+        // A cached snapshot may include per-app cache targets we haven't rebuilt yet.
+        let known = Set(targets.map(\.id))
+        let missing = results.filter { !known.contains($0.id) && $0.id.hasPrefix("user_library_caches.") }
+        if !missing.isEmpty {
+            let extra = missing.map { scan -> CleanupTarget in
+                let name = String(scan.id.dropFirst("user_library_caches.".count))
+                return CleanupTarget(
+                    id: scan.id, name: name, category: .system, risk: .safe,
+                    explanation: "Cache folder for \(name). Apps rebuild it as needed.",
+                    detection: .paths(scan.resolvedPaths), cleanAction: .deletePaths(.itself))
+            }
+            targets += extra
+            targetBox.set(targets)
+        }
+        scans = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        artifacts = found
+        lastScanDate = date
+        if preselect {
+            // Safe items start checked. Review-tier items and artifacts are always opt-in.
+            selectedTargetIDs = Set(targets.filter { $0.risk == .safe && isSelectable($0) }.map(\.id))
+            selectedArtifactIDs = []
+        }
+    }
+
+    // MARK: - Selection helpers
+
+    func selectAllStaleArtifacts() {
+        selectedArtifactIDs.formUnion(artifacts.filter(\.isStale).map(\.id))
+    }
+
+    func clearArtifactSelection() { selectedArtifactIDs = [] }
+
+    // MARK: - Clean
+
+    /// Builds the plan and opens the preview sheet. Nothing is changed on disk here.
+    func prepareSelectionPlan() {
+        Task { await preparePlan(targetIDs: selectedTargetIDs, artifactIDs: selectedArtifactIDs) }
+    }
+
+    func prepareQuickClean() {
+        let ids = Set(targets.filter { $0.risk == .safe && isSelectable($0) }.map(\.id))
+        Task { await preparePlan(targetIDs: ids, artifactIDs: []) }
+    }
+
+    func prepareEmptyTrash() {
+        Task { await preparePlan(targetIDs: ["trash"], artifactIDs: []) }
+    }
+
+    private func preparePlan(targetIDs: Set<String>, artifactIDs: Set<String>) async {
+        guard !isPreparingPlan, !isCleaning else { return }
+        isPreparingPlan = true
+        running.refresh()
+        let built = await cleaner.makePlan(
+            targets: targets, scans: scans, artifacts: artifacts,
+            selection: CleanSelection(targetIDs: targetIDs, artifactIDs: artifactIDs),
+            policy: settings.deletionPolicy)
+        plan = built
+        report = nil
+        liveResults = []
+        isPreparingPlan = false
+        sheet = .preview
+    }
+
+    func execute(dryRun: Bool) {
+        guard let plan, !isCleaning else { return }
+        isCleaning = true
+        liveResults = []
+        cleanTask = Task {
+            let result = await cleaner.execute(plan, dryRun: dryRun) { [weak self] event in
+                Task { @MainActor in
+                    switch event {
+                    case .started(let item): self?.currentItemName = item.name
+                    case .finished(let result): self?.liveResults.append(result)
+                    }
+                }
+            }
+            report = result
+            currentItemName = nil
+            isCleaning = false
+            if !dryRun { await afterClean(result) }
+        }
+    }
+
+    func cancelCleaning() { cleanTask?.cancel() }
+
+    func dismissSheet() {
+        if isCleaning { return }
+        sheet = nil
+    }
+
+    /// Re-measure what was touched so the numbers on screen match the disk.
+    private func afterClean(_ report: CleanReport) async {
+        refreshDisk()
+        let touched = Set(report.results.filter { $0.outcome != .dryRun }.map(\.targetID))
+        let removedPaths = Set(report.results.flatMap(\.removedPaths))
+        artifacts.removeAll { removedPaths.contains($0.url.path) }
+        selectedArtifactIDs.subtract(removedPaths)
+        for target in targets where touched.contains(target.id) {
+            scans[target.id] = await scanner.measure(target)
+        }
+        selectedTargetIDs = selectedTargetIDs.filter { id in targets.first { $0.id == id }.map(isSelectable) ?? false }
+        lastScanDate = lastScanDate ?? Date()
+        if let date = lastScanDate {
+            await cache.save(ScanSnapshot(date: date, targets: Array(scans.values), artifacts: artifacts))
+        }
+        await reloadHistory()
+    }
+
+    // MARK: - History
+
+    func reloadHistory() async {
+        history = await log.read()
+        totalReclaimed = await log.totalReclaimed()
+    }
+
+    // MARK: - Finder
+
+    func reveal(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func openFullDiskAccessSettings() {
+        NSWorkspace.shared.open(FullDiskAccess.settingsURL)
     }
 }

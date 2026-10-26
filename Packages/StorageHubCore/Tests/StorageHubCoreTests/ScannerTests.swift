@@ -107,6 +107,15 @@ struct ScannerTests {
         #expect(result.state == .notFound("go is not installed"))
     }
 
+    @Test func xcrunWithoutXcodeIsQuietlyNotFound() async {
+        let runner = FakeProcessRunner()
+        runner.fallback = CommandResult(status: .exited(72), stderr: "xcrun: error: unable to find utility \"simctl\"")
+        let scanner = StorageScanner(fs: LocalFileSystem(), runner: runner)
+        let sims = TargetRegistry.staticTargets(.init(home: URL(fileURLWithPath: "/x"), env: [:]))
+            .first { $0.id == "xcode_unavailable_simulators" }!
+        #expect(await scanner.scan([sims])[0].state == .notFound("Xcode is not installed"))
+    }
+
     @Test func toolPathIsMeasuredAndFallbackUsedWhenToolMissing() async throws {
         let t = try TempDir()
         try t.file("store/pkg.bin", bytes: 6_000)
