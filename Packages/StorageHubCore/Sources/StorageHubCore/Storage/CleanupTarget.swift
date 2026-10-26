@@ -51,7 +51,7 @@ public enum Detection: Sendable {
     case command(CommandSpec, parser: OutputParser, fallbackPaths: [URL])
 }
 
-public enum DeleteScope: Sendable {
+public enum DeleteScope: Sendable, Equatable {
     /// Remove what's inside each path and keep the folder (e.g. DerivedData itself stays).
     case contents
     case itself
