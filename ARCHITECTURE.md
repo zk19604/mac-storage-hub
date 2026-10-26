@@ -31,6 +31,7 @@ mac-storage-hub/
 │   └── StorageHub/           Xcode app target (thin SwiftUI)
 │       ├── App/              @main, app lifecycle, dependency wiring
 │       ├── MenuBar/          MenuBarExtra popover views
+│       ├── MainWindow/       Overview, Clean, Project artifacts, History, preview sheet
 │       ├── Greeting/         floating morning panel
 │       ├── Report/           weekly report window + charts
 │       ├── Settings/         preferences, project roots, AI config
@@ -50,7 +51,8 @@ mac-storage-hub/
 │   │   │   └── Insights/     TemplateReport, LLMProvider(s), redaction, recommendations
 │   │   └── Tests/StorageHubCoreTests/   unit tests + Fixtures/
 │   └── StorageHubSensors/    OPTIONAL private-API temps/fans (isolated, fail-soft)
-├── scripts/                  build, sign, make-dmg (shell)
+├── project.yml               XcodeGen spec (the .xcodeproj is generated, not committed)
+├── scripts/                  test-core, typecheck-app; later sign, make-dmg (shell)
 └── .gitignore
 ```
 

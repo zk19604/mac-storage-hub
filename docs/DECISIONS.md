@@ -22,3 +22,22 @@ Decision: SQLite via GRDB over SwiftData for explicit migrations. Revisit if fri
 
 ## 007 - Ad-hoc signed DMG distribution
 Decision: GitHub Releases, Gatekeeper bypass documented. Revisit notarization if audience grows.
+
+## 008 - XcodeGen project, bundle id `com.storagehub.app`
+Context: the repo had no project file or bundle id. Decision: `project.yml` is the source of truth, `*.xcodeproj` is gitignored, and the bundle id is one setting (`APP_BUNDLE_ID`). The id is a placeholder; change it before sharing builds. Consequence: reproducible project from text; needs `brew install xcodegen`.
+
+## 009 - Core logic stays in the StorageHubCore package
+Context: a brief asked for `Tidy/Core` inside the app target. Decision: keep the repo's package layout. Consequence: the whole logic layer is unit-tested with `swift test`, which works without full Xcode.
+
+## 010 - Trash stays the default for every tier
+Context: a brief asked for permanent delete on the safe tier. Decision: keep SAFETY.md rule 2. Permanent delete is a Settings opt-in per tier plus a confirmation checkbox in the preview. The one exception is emptying the Trash, which is permanent by definition and is its own explicit, previewed target. Consequence: Quick clean frees no space until the Trash is emptied; the results screen says so and offers "Empty Trash".
+
+## 011 - `Category` renamed `TargetCategory`
+Context: `Category` is ambiguous with the Objective-C runtime type once AppKit is imported. Decision: rename.
+
+## 012 - Per-app Library caches
+Decision: `~/Library/Caches/*` entries are built at scan time as `user_library_caches.<folder>` targets. `com.apple.*` folders, folders owned by apps that are running, and folders with a dedicated target (Homebrew, pip, uv, ...) are excluded. Consequence: Apple's own caches are never offered; revisit if users want them.
+
+## 013 - Project artifacts are never pre-selected
+Context: the brief said stale artifacts are shown first but only active ones are "not pre-selected". Decision: all artifacts are review tier and opt-in; "Select all stale" is one click. Artifacts under 512 KB are hidden to avoid one row per tiny `__pycache__`.
+

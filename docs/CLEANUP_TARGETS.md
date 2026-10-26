@@ -60,3 +60,14 @@ Specification of the target registry. Targets are data. IDs are a stable contrac
 3. Add containment tests and a fake-runner test.
 4. Add `explanation` text a non-expert understands.
 5. Never rename a shipped ID without a migration.
+
+## Implementation notes (as built)
+- The registry lives in `Packages/StorageHubCore/Sources/StorageHubCore/Storage/Targets/`, one file per category.
+- IDs differ from the table above in places: `xcode_device_support`, `xcode_simulator_caches`, `docker_*`, `homebrew_cleanup`, `go_build_cache`, `go_mod_cache`, `js_framework_caches`, `macos_installers`, `poetry_cache`, `bun_cache`. Stale artifacts use `stale_node_modules`, `stale_next_cache`, `stale_turbo`, `stale_nuxt_cache`, `stale_dist_output`, `stale_build_output`, `stale_rust_target`, `stale_venv`, `stale_pycache`, `stale_pods`, all review tier.
+- Report-only (`manual`, never cleaned): `docker_volumes`, `tm_local_snapshots`, `ios_backups`, `macos_installers`.
+- `xcode_unavailable_simulators` measures only the simulators `simctl` lists as unavailable, not the whole Devices folder.
+- `docker_dangling_images` measures all reclaimable image data, but `docker image prune -f` removes dangling images only, so the real gain can be smaller.
+- `pnpm_store` cleans with `pnpm store prune`, which removes unreferenced packages only.
+- `js_framework_caches` (`~/Library/Caches/next-swc`, `turborepo`) is unverified on a current install; it simply shows nothing if the folders are absent.
+- Env overrides honoured: `NPM_CONFIG_CACHE`, `CARGO_HOME`, `GRADLE_USER_HOME`, `BUN_INSTALL`. Tools that report their own path (pnpm, yarn, pip, uv, brew, go) are asked first.
+

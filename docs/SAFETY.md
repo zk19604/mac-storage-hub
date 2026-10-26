@@ -21,6 +21,11 @@ Deleting the wrong thing is the biggest risk. These rules are enforced in `Clean
 9. **Stale detection is advisory.** Staleness never auto-selects; `Review` tier.
 10. **Alert-only for security findings.** No auto-kill, no auto-delete.
 
+## How PathSafety enforces this (`Cleaner/PathSafety.swift`)
+Every path goes through `PathSafety.validate` at plan time and again at execute time, and the second result must equal the first (a path swapped for a symlink in between is skipped).
+Refused: empty or relative paths; anything outside the home folder and the explicit allowlist (`/`, `/System`, `/Library`, `/Applications`, `/usr`, `/bin`, `/private`, ...); the home folder; every top-level folder under home (`~/Documents`, `~/Library`, `~/.ssh`, ...); direct children of `~/Library`; protected subtrees (`Keychains`, `Mobile Documents`, `CloudStorage`, `Mail`, `Messages`, `Safari`, `MobileSync`); and any symlink whose resolved target lands outside the allowed roots or on a protected folder. Comparison is case-insensitive because APFS usually is.
+"Contents of a folder" actions validate each child, so `~/.Trash` can be emptied without making `~/.Trash` itself deletable.
+
 ## Review checklist (Safety reviewer)
 - [ ] Preview shows exact paths and sizes
 - [ ] Default is Trash; permanent delete is opt-in with confirm
