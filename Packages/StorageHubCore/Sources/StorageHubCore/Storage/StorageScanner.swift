@@ -1,0 +1,193 @@
+import Foundation
+
+public struct ScanProgress: Sendable, Equatable {
+    public let completed: Int
+    public let total: Int
+    public let lastFinished: String?
+}
+
+/// Runs each distinct command once per scan, even when several targets share it (docker system df).
+final class CommandMemo: @unchecked Sendable {
+    private let runner: ProcessRunner
+    private let lock = NSLock()
+    private var tasks: [CommandSpec: Task<CommandResult, Never>] = [:]
+
+    init(runner: ProcessRunner) { self.runner = runner }
+
+    func result(for spec: CommandSpec) async -> CommandResult {
+        let runner = self.runner
+        let task = lock.withLock { () -> Task<CommandResult, Never> in
+            if let existing = tasks[spec] { return existing }
+            let created = Task { await runner.run(spec) }
+            tasks[spec] = created
+            return created
+        }
+        return await task.value
+    }
+}
+
+public actor StorageScanner {
+    private let fs: FileSystem
+    private let runner: ProcessRunner
+    private let clock: WallClock
+    private let home: URL
+    private let maxConcurrent: Int
+
+    public init(fs: FileSystem, runner: ProcessRunner, clock: WallClock = SystemWallClock(),
+                home: URL = FileManager.default.homeDirectoryForCurrentUser, maxConcurrent: Int = 4) {
+        self.fs = fs
+        self.runner = runner
+        self.clock = clock
+        self.home = home
+        self.maxConcurrent = max(1, maxConcurrent)
+    }
+
+    /// Scans with a bounded task group. Cancelling the calling task stops promptly and returns what finished.
+    public func scan(_ targets: [CleanupTarget],
+                     onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async -> [TargetScan] {
+        let fda = FullDiskAccess.check(fs: fs, home: home)
+        let memo = CommandMemo(runner: runner)
+        let fs = self.fs, clock = self.clock
+        var results: [String: TargetScan] = [:]
+        var next = 0
+
+        await withTaskGroup(of: TargetScan.self) { group in
+            func addNext() {
+                guard next < targets.count, !Task.isCancelled else { return }
+                let target = targets[next]
+                next += 1
+                group.addTask {
+                    await Self.measure(target, fs: fs, memo: memo, fda: fda, now: clock.now)
+                }
+            }
+            for _ in 0..<min(maxConcurrent, targets.count) { addNext() }
+            while let scan = await group.next() {
+                results[scan.id] = scan
+                onProgress?(ScanProgress(completed: results.count, total: targets.count, lastFinished: scan.id))
+                if Task.isCancelled { group.cancelAll() } else { addNext() }
+            }
+        }
+        return targets.compactMap { results[$0.id] }
+    }
+
+    /// Re-measure one target, e.g. after cleaning it.
+    public func measure(_ target: CleanupTarget) async -> TargetScan {
+        await Self.measure(target, fs: fs, memo: CommandMemo(runner: runner),
+                           fda: FullDiskAccess.check(fs: fs, home: home), now: clock.now)
+    }
+
+    // MARK: - Measurement
+
+    static func measure(_ target: CleanupTarget, fs: FileSystem, memo: CommandMemo,
+                        fda: FullDiskAccessStatus, now: Date) async -> TargetScan {
+        func scan(_ paths: [URL], detail: String? = nil) -> TargetScan {
+            measurePaths(target, paths, fs: fs, fda: fda, now: now, detail: detail)
+        }
+
+        switch target.detection {
+        case .paths(let paths):
+            return scan(paths)
+
+        case .matching(let directory, let prefix, let suffix):
+            guard let entries = try? fs.listDirectory(directory) else {
+                return TargetScan(id: target.id, state: .notFound("Nothing found"), scannedAt: now)
+            }
+            let matches = entries.filter { $0.name.hasPrefix(prefix) && $0.name.hasSuffix(suffix) }.map(\.url)
+            return scan(matches)
+
+        case .command(let spec, let parser, let fallback):
+            let result = await memo.result(for: spec)
+            switch result.status {
+            case .exited(0):
+                guard let parsed = parser.parse(result.stdout) else {
+                    if !fallback.isEmpty { return scan(fallback) }
+                    return TargetScan(id: target.id, state: .failed("Unexpected output from \(spec.executable)"), scannedAt: now)
+                }
+                if let bytes = parsed.bytes {
+                    return TargetScan(id: target.id, bytes: bytes, detail: parsed.detail, scannedAt: now)
+                }
+                if parsed.paths.isEmpty {
+                    return TargetScan(id: target.id, detail: parsed.detail, scannedAt: now)
+                }
+                return scan(parsed.paths, detail: parsed.detail)
+
+            case .notInstalled:
+                if !fallback.isEmpty { return scan(fallback) }
+                return TargetScan(id: target.id, state: .notFound("\(spec.executable) is not installed"), scannedAt: now)
+
+            case .exited, .timedOut, .failedToLaunch:
+                if !fallback.isEmpty { return scan(fallback) }
+                // `docker system df` fails when Docker Desktop isn't running; that's expected, not an error.
+                if spec.executable == "docker" {
+                    return TargetScan(id: target.id, state: .unavailable("Docker not running"), scannedAt: now)
+                }
+                let reason = result.stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? "\(spec.executable) failed"
+                return TargetScan(id: target.id, state: .failed(reason), scannedAt: now)
+            }
+        }
+    }
+
+    private static func measurePaths(_ target: CleanupTarget, _ paths: [URL], fs: FileSystem,
+                                     fda: FullDiskAccessStatus, now: Date, detail: String?) -> TargetScan {
+        let existing = paths.filter { fs.exists($0) }
+        if existing.isEmpty {
+            return TargetScan(id: target.id, state: .notFound("Not found on this Mac"), detail: detail, scannedAt: now)
+        }
+        var total = SizeResult()
+        for url in existing {
+            if Task.isCancelled { break }
+            if target.requiresFullDiskAccess, fs.readAccess(url) == .denied {
+                total.hadPermissionErrors = true
+                continue
+            }
+            let size = fs.allocatedSize(of: url)
+            total.bytes += size.bytes
+            total.fileCount += size.fileCount
+            total.hadPermissionErrors = total.hadPermissionErrors || size.hadPermissionErrors
+        }
+        // With Full Disk Access granted, leftover permission errors are ordinary (root-owned files);
+        // without it, they almost always mean macOS is hiding the folder from us.
+        let state: TargetState = total.hadPermissionErrors && fda != .granted ? .needsFullDiskAccess : .ok
+        return TargetScan(id: target.id, bytes: total.bytes, state: state, resolvedPaths: existing,
+                          detail: detail, scannedAt: now)
+    }
+}
+
+// MARK: - Cache
+
+public struct ScanSnapshot: Codable, Sendable, Equatable {
+    public var date: Date
+    public var targets: [TargetScan]
+
+    public init(date: Date, targets: [TargetScan]) {
+        self.date = date
+        self.targets = targets
+    }
+}
+
+/// Last scan on disk so the UI can show something instantly and rescan in the background.
+public actor ScanCacheStore {
+    private let url: URL
+    private var memory: ScanSnapshot?
+
+    public init(url: URL) { self.url = url }
+
+    public func load() -> ScanSnapshot? {
+        if let memory { return memory }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        memory = try? decoder.decode(ScanSnapshot.self, from: data)
+        return memory
+    }
+
+    public func save(_ snapshot: ScanSnapshot) {
+        memory = snapshot
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(snapshot) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+}
