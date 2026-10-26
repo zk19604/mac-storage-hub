@@ -1,0 +1,170 @@
+# ARCHITECTURE.md
+
+## 1. Goals and non-goals
+**Goals:** safe disk cleanup, light system monitoring, daily greeting, weekly report, optional BYO-key AI summaries, tiny resource footprint.
+**Non-goals (v1):** Mac App Store distribution, root/privileged helper, antivirus claims, auto-updates, cloud sync, any telemetry.
+
+## 2. Key decisions
+| Decision | Choice | Why |
+|---|---|---|
+| Language/UI | Swift + SwiftUI, `MenuBarExtra`, Swift Charts | Native, low memory; needs low-level APIs Electron/Tauri handle poorly |
+| Min OS | macOS 14 | `MenuBarExtra` (13+) plus `@Observable` and newer SwiftUI |
+| Sandbox | OFF | Must read `~/Library/Caches`, Docker data, project dirs; rules out the App Store |
+| Privilege | User-level only | No helper daemon in v1; revisit for `/Library/Updates` |
+| Storage | SQLite via GRDB | Snapshot history, migrations, simple queries |
+| Secrets | Keychain | Never plain files |
+| Login item | `SMAppService.mainApp` | Modern API |
+| Notifications | `UNUserNotificationCenter` | Standard |
+| Private APIs | Isolated package | Breakage must not take down the app |
+
+## 3. Repository layout
+```
+mac-storage-hub/
+├── CLAUDE.md  AGENTS.md  ARCHITECTURE.md  DESIGN.md  README.md
+├── docs/
+│   ├── SAFETY.md             deletion rules, risk tiers, review checklist
+│   ├── CLEANUP_TARGETS.md    target registry spec (every target, path, tier, method)
+│   ├── PRIVACY_AND_AI.md     LLM payload, redaction, structured output contract
+│   ├── DISTRIBUTION.md       ad-hoc signing, DMG, Gatekeeper guide
+│   └── DECISIONS.md          ADR log
+├── App/
+│   └── StorageHub/           Xcode app target (thin SwiftUI)
+│       ├── App/              @main, app lifecycle, dependency wiring
+│       ├── MenuBar/          MenuBarExtra popover views
+│       ├── Greeting/         floating morning panel
+│       ├── Report/           weekly report window + charts
+│       ├── Settings/         preferences, project roots, AI config
+│       ├── Onboarding/       FDA explainer, optional AI step
+│       └── Resources/        assets, Info.plist, entitlements
+├── Packages/
+│   ├── StorageHubCore/       UI-free logic (Swift package)
+│   │   ├── Sources/StorageHubCore/
+│   │   │   ├── Platform/     protocols: FileSystem, ProcessRunner, Clock, Keychain
+│   │   │   ├── Storage/      StorageScanner actor, target registry, size cache, stale finder
+│   │   │   ├── Cleaner/      preview, trash/delete executor, clean log
+│   │   │   ├── Processes/    ProcessMonitor, app grouping, quit heuristic
+│   │   │   ├── Threats/      signature checks, persistence baseline + diff
+│   │   │   ├── Thermal/      ThermalMonitor (public API)
+│   │   │   ├── Snapshots/    SnapshotStore (GRDB), migrations, models
+│   │   │   ├── Scheduler/    wake/unlock listeners, greeting + weekly rules
+│   │   │   └── Insights/     TemplateReport, LLMProvider(s), redaction, recommendations
+│   │   └── Tests/StorageHubCoreTests/   unit tests + Fixtures/
+│   └── StorageHubSensors/    OPTIONAL private-API temps/fans (isolated, fail-soft)
+├── scripts/                  build, sign, make-dmg (shell)
+└── .gitignore
+```
+
+## 4. Component model
+```
+ SwiftUI App (MenuBarExtra, Greeting, Report, Settings, Onboarding)
+        │  observes @Observable view models / async streams
+        ▼
+ StorageHubCore
+  ├─ StorageScanner (actor) ── TargetRegistry ── SizeCache
+  ├─ Cleaner ───────────────── Preview → Trash|Delete → CleanLog
+  ├─ ProcessMonitor ────────── libproc sampler (adaptive interval)
+  ├─ ThreatHeuristics ──────── signing check, persistence diff vs baseline
+  ├─ ThermalMonitor ────────── ProcessInfo.thermalState
+  ├─ SnapshotStore (SQLite) ── daily snapshots, clean log, baselines
+  ├─ Scheduler ─────────────── wake/unlock → greeting; wake/7d → weekly report
+  └─ Insights ──────────────── TemplateReport | LLMProvider → validated recommendations
+        │ optional
+        ▼
+ StorageHubSensors (private IOKit/HID) ── returns nil on any failure
+```
+Dependency direction: App -> Core -> Platform protocols. Core never imports SwiftUI. Sensors is imported by the app only through a small protocol (`SensorProvider`) that Core defines; absence is normal.
+
+## 5. Core modules
+
+### 5.1 Storage
+- **Target** = `{ id, displayName, category, paths/glob or probe, risk tier, cleanMethod, requiresFDA, requiresTool }`. Defined in the registry (see `docs/CLEANUP_TARGETS.md`).
+- **Size calculation** runs on the `StorageScanner` actor using resource-key enumeration (allocated size, not logical). Results cached with mtime-based invalidation; incremental rescans only touch changed roots.
+- **Free space:** `volumeAvailableCapacityForImportantUsageKey`.
+- **Stale project finder:** walks user-configured project roots, matches artifact folder names (`node_modules`, `.next`, `.turbo`, `target`, `venv`, `.venv`, `build`, `dist`), uses the parent project's last-modified signal (newest non-artifact mtime, plus `.git` activity) and a staleness threshold (default 30 days). Does not descend into matched artifact folders. Skips symlink loops.
+- **Tool-backed targets** (docker, brew, uv, pip, xcrun) measure via the tool (`docker system df`) and report "not installed" as an unavailable state, not an error.
+- **Full Disk Access detection:** attempt a read of a protected path; surface a tri-state (granted / denied / unknown).
+
+### 5.2 Cleaner
+Pipeline: `plan(targets) -> CleanPreview -> confirm -> execute -> CleanLog`.
+- `CleanPreview` lists exact paths and sizes, grouped by risk tier; it is the only input `execute` accepts.
+- Default action is `FileManager.trashItem`; permanent delete is a per-run explicit option.
+- Before acting, each path is canonicalized and verified to sit inside its target's declared root (symlink and `..` safe).
+- Tool-backed cleans run through `ProcessRunner` with captured output.
+- Results (bytes reclaimed, errors, per-item status) are written to the clean log and feed the weekly report.
+- Rules in `docs/SAFETY.md` are enforced here, not in the UI.
+
+### 5.3 Processes
+- Memory: `proc_pid_rusage` -> `ri_phys_footprint` (matches Activity Monitor). Never RSS.
+- CPU: two `proc_pidinfo(PROC_PIDTASKINFO)` samples, delta over wall time.
+- Uptime/frontmost: `NSWorkspace.runningApplications` (`launchDate`, `isActive`).
+- Grouping: map helper processes to their parent `.app` bundle (path prefix, then responsible-process fallback).
+- Sampling cadence: ~5s with popover open, ~30-60s closed, slower on battery or Low Power Mode.
+- **Quit suggestion score:** memory above threshold + running > N days + not frontmost + low recent CPU. Output includes a human-readable reason ("Slack: 1.8 GB, open 6 days, idle"). Action is `NSRunningApplication.terminate()`; force-kill needs explicit confirmation.
+
+### 5.4 Threat heuristics (alert-only)
+Signals: unsigned / ad-hoc signed binaries with sustained high CPU/RAM; execution from `/tmp`, hidden folders, or randomized Application Support paths; system-name mimicry; **persistence diff** of `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, and login items versus a first-run baseline. Signature checks via `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidity`. Output is a `Finding { severity, reason, evidence, suggestedActions: [reveal, quit] }`. Nothing is auto-acted on.
+
+### 5.5 Thermal and sensors
+v1 ships `ProcessInfo.thermalState` (+ change notifications). `StorageHubSensors` is a separate package for temps/fan RPM via IOKit/HID; sensor keys vary by chip, so it is probed at runtime, version-guarded, and wrapped so any failure yields `nil`. Reference: exelban/Stats.
+
+### 5.6 Snapshots and history
+SQLite (GRDB). Tables (indicative):
+- `daily_snapshot(date, free_bytes, total_bytes, avg_ram, peak_ram, thermal_events)`
+- `category_size(date, target_id, bytes)`
+- `app_usage(date, bundle_id_hash_or_name, avg_footprint, peak_footprint)`
+- `clean_log(id, ts, target_id, path_count, bytes_reclaimed, mode, errors)`
+- `finding(id, ts, kind, severity, reason, dismissed)`
+- `persistence_baseline(path, hash, first_seen)`
+- `meta(key, value)` (lastGreetingDate, lastReportDate, schema version)
+Migrations are versioned and forward-only. Target IDs are foreign keys by convention, so they are a stable contract.
+
+### 5.7 Scheduler
+- Triggers: `NSWorkspace.didWakeNotification`, `com.apple.screenIsUnlocked` (distributed), app launch, login.
+- **Greeting rule:** first unlock where `today != lastGreetingDate` and local time >= configured earliest hour (default 5:00). Only then set `lastGreetingDate`.
+- **Weekly report rule:** first wake after >= 7 days since `lastReportDate` (or start of week, configurable). Posts a notification; the window renders on open.
+- A daily snapshot job runs on first wake/launch of the day if missing.
+- All clocks injected for testing.
+
+### 5.8 Insights
+- `TemplateReport`: deterministic, rule-based text from snapshot deltas ("`node_modules` grew 6 GB this week"). Always available; the default.
+- `LLMProvider` protocol: `func recommend(_ payload: RedactedStats) async throws -> [Recommendation]`. Implementations: Anthropic, OpenAI, Google, Ollama (local, no key). Model name is a free-text user setting.
+- Pipeline: build aggregates -> redact -> show "What gets sent" preview (first call and on demand) -> send -> parse JSON -> **validate against registry IDs, drop unknowns** -> present as suggestions. The AI cannot trigger execution; the user still goes through Cleaner preview. Details in `docs/PRIVACY_AND_AI.md`.
+- Keys in Keychain via the `Keychain` protocol.
+
+## 6. Concurrency
+- `StorageScanner`, `SnapshotStore`, and `ProcessMonitor` are actors (or own their isolation); UI-facing state is `@MainActor @Observable`.
+- Long enumerations are cancellable (`Task` cancellation checked in loops).
+- No blocking calls on the main actor; `Process` runs are async with timeouts.
+
+## 7. Permissions and entitlements
+- Sandbox off; hardened runtime on if feasible with ad-hoc signing.
+- Full Disk Access: guided onboarding, re-checked on launch; features degrade per target (`requiresFDA`).
+- Notifications: requested contextually, not at launch.
+- Network: outbound only for the user-initiated LLM call (and later update checks).
+
+## 8. Performance budget
+- Idle (popover closed): < 0.5% CPU average, < 60 MB resident.
+- No full-disk scan on launch; scans are user-initiated or scheduled once daily with throttling.
+- Battery-saver mode: lengthen intervals, skip background rescans.
+
+## 9. Testing strategy
+- **Unit (bulk):** target registry validation, containment checks, preview generation, staleness logic, grouping, quit scoring, greeting/report rules (fake `Clock`), redaction, JSON validation, template text.
+- **Integration:** Cleaner against a temp-dir fixture tree (including symlinks, permission errors); `ProcessRunner` fakes for docker/brew/xcrun output and "not installed".
+- **Snapshot/UI:** minimal; previews for key views.
+- **Manual checklist:** FDA flows, wake/unlock behavior, DMG install on a clean account.
+- Safety-critical paths (Cleaner, containment) require tests before merge.
+
+## 10. Failure behavior
+| Failure | Behavior |
+|---|---|
+| Tool not installed | Target shown as unavailable; no error dialog |
+| FDA missing | Affected targets flagged; explainer link |
+| Sensors module fails | Hide temps; thermal state still shown |
+| LLM call fails / bad JSON | Fall back to template report; surface a quiet note |
+| Partial delete failure | Log per-item, report reclaimed bytes honestly |
+| DB migration error | Keep a backup, start fresh with notice rather than crash |
+
+## 11. Open questions
+- GRDB vs SwiftData (default: GRDB for explicit migrations and control).
+- Greeting as floating panel vs notification (decide after prototyping; setting for both).
+- Stale detection signal weighting (mtime vs git activity).

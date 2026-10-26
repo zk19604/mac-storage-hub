@@ -1,0 +1,189 @@
+# DESIGN.md
+
+Product and UX design. Architecture lives in `ARCHITECTURE.md`.
+
+Visual direction is inspired by [Hairline](https://github.com/lucasmarkes/hairline): thin-line, monochrome, structure drawn with strokes instead of fills, color, or shadow. Information first, ornament never.
+
+## 1. Principles
+1. **Lines, not surfaces.** Structure comes from hairline strokes and whitespace. No cards with fills, no shadows, no gradients.
+2. **Black and white only.** One neutral ramp. No accent color, no semantic red/green/amber. Meaning is carried by glyph, weight, dash pattern, and words.
+3. **Calm utility.** A menu bar tool that earns its place. No nagging, no dashboards for their own sake.
+4. **Trust over cleverness.** Always show exactly what will happen first: real paths, real sizes, plain language.
+5. **Honest.** Heuristics are labeled as heuristics. The AI suggests; the user decides.
+6. **Reversible by default.** Trash first. Permanent delete is a deliberate act.
+7. **Light.** Few views, little motion, nothing that costs CPU while idle.
+
+## 2. Tokens
+
+### Stroke
+| Token | Value | Use |
+|---|---|---|
+| `stroke.hairline` | 1 device pixel (0.5 pt @2x) | dividers, row separators, popover border, input outlines |
+| `stroke.line` | 0.9 pt | charts, glyphs, gauges, focus rings |
+| `stroke.strong` | 1.5 pt | selected state, destructive confirmation outline |
+
+Strokes stay thin at every size; never scale stroke width with the container.
+
+### Neutral ramp (zinc-style, from Hairline)
+| Token | Dark | Light | Role |
+|---|---|---|---|
+| `plate` | `#101014` | `#FFFFFF` | window/popover background. Opaque: a plate hides what is behind it (no vibrancy) |
+| `hi` | `#FAFAFA` | `#09090B` | primary text, active/selected strokes, key numbers |
+| `edge` | `#A1A1AA` | `#52525B` | silhouettes, secondary text, default control outlines |
+| `mid` | `#52525B` | `#A1A1AA` | dividers, chart axes, tertiary text |
+| `lo` | `#27272A` | `#E4E4E7` | receding elements, gridlines, disabled outlines |
+
+Follow system appearance (auto / light / dark). Dark is the reference design.
+
+### Type
+- Labels and prose: SF Pro (system), regular and medium only.
+- Numbers, sizes, paths, IDs: SF Mono, tabular digits, so columns align.
+- Scale: 11 / 12 / 13 / 15 / 20 pt. One large numeral allowed per screen (free space, report headline).
+- Case: sentence case. Small uppercase labels with letter-spacing for section headers only.
+
+### Space
+4 pt base grid: 4, 8, 12, 16, 24. Rows 32 pt. Generous padding around destructive actions. Align everything to the grid so lines meet cleanly.
+
+### Motion
+Near none. Values update in place; scans show a thin progress line along the bottom edge of the row. Honor Reduce Motion (no animation at all). No springs, no bounces, no idle animation.
+
+## 3. Components
+
+### Line structure
+- Sections separated by `stroke.hairline` in `mid`; no boxes around groups unless the box is the point (preview, finding).
+- Boxes are 1 hairline outline, square or 4 pt radius max, transparent fill.
+- Rows: label left, value right in mono, hairline beneath.
+
+### Buttons
+| Kind | Look |
+|---|---|
+| Primary | outline `hi`, text `hi`, transparent fill; hover inverts (fill `hi`, text `plate`) |
+| Secondary | outline `edge`, text `edge` |
+| Text | no outline, underline on hover |
+| Destructive confirm | the only solid element in the app: fill `hi`, text `plate`, `stroke.strong` outline, label includes count and size |
+Cancel is the default focus in every destructive dialog.
+
+### Checkboxes and toggles
+Square 14 pt outline; checked = inner filled square in `hi`. Toggles are a hairline pill with a line-drawn knob; on = knob filled `hi`.
+
+### Risk marks (no color)
+| Tier | Glyph | Extra |
+|---|---|---|
+| Safe | `○` hollow circle | label "safe" |
+| Review | `◐` half circle | label "review", unchecked by default |
+| Never automatic | `●` filled circle + lock | row not selectable, label "manual only" |
+Unavailable (tool missing, FDA needed): `lo` text, dashed hairline under the row, one-line reason.
+
+### Severity marks (findings)
+Low `·`, medium `··`, high `···` (dot count), plus the word. Never color-coded.
+
+### Charts (Swift Charts)
+- Line marks only, `stroke.line`, `hi` for the current series, `edge` for comparison, dashed `mid` for baseline or previous period.
+- Axes and gridlines in `lo`; ticks as hairlines; labels mono 11 pt.
+- No area fills, no gradients, no legends boxes: label lines directly at their endpoints.
+- Bar-style data is drawn as outlined bars (hairline rectangles) or thin rules with a terminal dot.
+- Capacity gauge: one horizontal hairline rail, used portion drawn as a `stroke.strong` segment, free-space tick at the end.
+
+### Icons
+SF Symbols in `ultralight`/`thin` weight, monochrome rendering. Menu bar glyph is a template image (system tints it).
+
+## 4. Surfaces
+| Surface | Purpose |
+|---|---|
+| Menu bar item | Glanceable free space |
+| Popover | Storage, Apps, Health |
+| Greeting panel | Once-a-day summary and one-click safe clean |
+| Report window | Weekly report with line charts |
+| Settings | Preferences, project roots, AI, privacy |
+| Onboarding | FDA explainer, optional AI step |
+
+All surfaces use `plate` with a 1-hairline `mid` outline. No window shadow beyond the system default for the popover.
+
+## 5. Menu bar item
+- Default: monochrome template glyph + free space in mono, e.g. `212 GB`. Options: icon only, free space, RAM %, hidden when healthy.
+- States via glyph, not color: normal, low space (glyph gains an inner dash), thermal serious+ (glyph with a tick mark), finding present (small dot).
+- Click opens the popover. Right-click: Refresh, Settings, Quit.
+
+## 6. Popover (about 360 x 480)
+Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. Active tab is `hi` with a `stroke.line` underline; others `edge`.
+
+### Storage tab
+- Header: capacity rail (see gauge) and "212 GB free · 14.2 GB reclaimable (safe)".
+- Rows grouped by category with small-caps section headers (Dev tools, Xcode, Docker, Python, System, Stale projects). Each row: checkbox, name, risk glyph, size in mono right-aligned.
+- Primary action **Review & clean…** opens the preview sheet; it never cleans directly.
+- **Select safe items** ticks every safe row, then still goes through the preview.
+- Unavailable rows dimmed with reason and a text link to fix.
+
+### Preview sheet (the trust moment)
+- Scrollable tree: target → exact paths → sizes, hairline-indented. Total pinned at the bottom with a `stroke.strong` rule above it.
+- Mode, two-option segmented outline: **Move to Trash** (default) / **Delete permanently** (requires a second confirmation).
+- Docker volumes in their own section, unchecked, each individually tickable with a one-line warning.
+- Buttons: **Cancel** (default focus) · **Clean 23 items · 14.2 GB** (solid, the only filled element).
+- After: result sheet with reclaimed bytes, failures listed, "Items are in Trash" hint.
+
+### Apps tab
+- Rows grouped by parent app: icon (monochrome), name, memory, CPU, uptime in mono columns. Helpers collapse under the parent with a hairline indent.
+- Sort by memory (default), CPU, or uptime via text toggles.
+- "Suggested to quit" block at top: outlined box, reason text, **Quit** (graceful). Force quit only through confirmation.
+
+### Health tab
+- Thermal state as a word plus a 4-step line scale (nominal / fair / serious / critical) with a marker tick; plain-language meaning beneath.
+- Optional temps and fans as mono readouts with a thin sparkline.
+- Findings list: severity dots, reason, evidence in mono, **Reveal in Finder** / **Quit**, **Dismiss**.
+- Persistent footnote: "Heuristic checks, not antivirus."
+
+## 7. Morning greeting
+- Small panel near the menu bar (or a notification, user setting). Hairline outline, `plate` fill, auto-dismiss after about 20 s unless hovered.
+- Content: one greeting line, free space and change since yesterday as mono numerals, thermal note only if not nominal, top memory user, **Select safe items** (leading to the usual preview), **Not now**, **Don't greet me**.
+- Rules: once per day, first unlock, not before the earliest-hour setting, skipped when a presentation or screen share is detected where feasible.
+- Tone: short and plain. Example: "Good morning. 212 GB free (−3 GB since yesterday). Slack is using 1.8 GB."
+
+## 8. Weekly report
+- Notification on the first wake of the week opens the report window.
+- Layout is a single column with hairline-separated sections, like a printed page: headline numeral ("14 GB reclaimed"), free-space trend line, category growth as outlined bars, clean log table, RAM trend and top apps, thermal events, flagged items, suggested actions.
+- **No-AI mode:** template sentences built from numbers. **AI mode:** adds a short narrative labeled "AI-generated, suggestions only"; each suggestion links into the normal preview flow.
+- Export later: copy as text, save PDF (black on white).
+
+## 9. Settings
+Single scrolling page, sections divided by hairlines.
+- General: launch at login, menu bar label, battery-saver mode.
+- Storage: project roots, staleness days, visible tiers, default Trash vs delete (delete requires per-run opt-in).
+- Greeting and report: enable, earliest hour, delivery style.
+- Health: sensors toggle, suspicious-process checks, re-baseline persistence.
+- AI: provider, model name (free text), API key (Keychain), Ollama endpoint, **What gets sent** preview, redaction toggles.
+- History: clean log viewer, clear history.
+
+## 10. Onboarding (three short steps)
+1. **Welcome:** what it does, what it never does (no auto-delete, no telemetry).
+2. **Full Disk Access:** why, screenshot-guided steps to System Settings, "Skip for now" with consequences listed.
+3. **Optional AI:** prominent **Skip**; choosing it explains privacy and shows the sample payload.
+Notification permission is asked later, when first relevant. Step progress is shown as three hairline segments, current one `stroke.strong`.
+
+## 11. Copy
+- Say what and how much: "Xcode DerivedData · 8.4 GB · rebuilt automatically".
+- Every destructive button includes count and size.
+- Errors: what happened, what it means, what to do.
+- Findings describe evidence, not verdicts: "Unsigned app using 90% CPU from /tmp".
+- No emoji, no exclamation marks, no marketing voice.
+
+## 12. Accessibility
+- VoiceOver labels for every glyph (risk and severity are read as words).
+- Meaning never depends on color; it is already colorless by design.
+- Contrast: `hi` on `plate` and `edge` on `plate` meet 4.5:1; `mid` and `lo` are for lines and decoration only, never essential text.
+- Hairlines are decoration; focus rings use `stroke.line` in `hi` so focus remains visible.
+- Full keyboard navigation in popover and preview; Dynamic Type respected where SwiftUI allows; Reduce Motion removes all animation.
+
+## 13. Empty and edge states
+- Nothing reclaimable: "Nothing to clean." with the last-cleaned date.
+- First scan: rows appear immediately with a thin progress line; sizes fill in live.
+- FDA denied: a one-line outlined banner at the top of Storage, never a modal.
+- AI error or offline: silent fallback to the template report with a small note.
+
+## 14. Do and don't
+| Do | Don't |
+|---|---|
+| Hairline dividers and outlines | Filled cards, shadows, gradients |
+| Mono numerals, tabular alignment | Proportional digits in columns |
+| Glyph + word for state | Color-only state |
+| One solid element: the destructive confirm | Multiple competing primary buttons |
+| Label chart lines directly | Legends, area fills |
