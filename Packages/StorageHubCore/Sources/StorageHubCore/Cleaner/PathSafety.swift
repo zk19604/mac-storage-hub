@@ -1,0 +1,100 @@
+import Foundation
+
+public enum PathSafetyError: Error, Equatable, CustomStringConvertible {
+    case emptyPath
+    case relativePath
+    case outsideAllowedRoots
+    case protectedLocation(String)
+    case symlinkEscapesAllowedRoots
+
+    public var description: String {
+        switch self {
+        case .emptyPath: "Empty path"
+        case .relativePath: "Path is not absolute"
+        case .outsideAllowedRoots: "Path is outside the home folder and the allowed roots"
+        case .protectedLocation(let what): "Protected location: \(what)"
+        case .symlinkEscapesAllowedRoots: "Symlink resolves outside the allowed roots"
+        }
+    }
+}
+
+/// Gatekeeper for every delete. It is deliberately strict: when in doubt it refuses.
+public struct PathSafety: Sendable {
+    private let fs: FileSystem
+    private let homeComponents: [String]
+    private let allowedRoots: [[String]]
+
+    /// Subtrees of ~/Library that hold user data or credentials, never cleanable even though they sit below the depth guard.
+    private static let protectedLibrarySubtrees = [
+        "Keychains", "Mobile Documents", "CloudStorage", "Mail", "Messages", "Safari",
+        "Application Support/AddressBook", "Application Support/MobileSync",
+    ]
+
+    /// - Parameter extraAllowedRoots: Explicit allowlist outside home. Empty by default.
+    public init(home: URL, extraAllowedRoots: [URL] = [], fs: FileSystem) {
+        self.fs = fs
+        self.homeComponents = Self.components(fs.resolvingSymlinks(home.standardizedFileURL).path)
+        self.allowedRoots = [homeComponents] + extraAllowedRoots.map {
+            Self.components(fs.resolvingSymlinks($0.standardizedFileURL).path)
+        }
+    }
+
+    public func validate(_ url: URL) throws -> URL {
+        try validate(path: url.path)
+    }
+
+    /// Returns the canonical (symlink-resolved) URL when the path is safe to delete.
+    public func validate(path: String) throws -> URL {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { throw PathSafetyError.emptyPath }
+        guard trimmed.hasPrefix("/") else { throw PathSafetyError.relativePath }
+
+        let lexical = URL(fileURLWithPath: trimmed).standardizedFileURL
+        let resolved = fs.resolvingSymlinks(lexical)
+        let lexicalParts = Self.components(lexical.path)
+        let resolvedParts = Self.components(resolved.path)
+
+        // The home folder can itself be reached through a symlink (/var -> /private/var), so a
+        // lexical path is "inside" if it matches the resolved root, or the resolved path does.
+        let resolvedInside = containing(resolvedParts)
+        guard let root = resolvedInside else {
+            if containing(lexicalParts) != nil { throw PathSafetyError.symlinkEscapesAllowedRoots }
+            throw PathSafetyError.outsideAllowedRoots
+        }
+
+        if root == homeComponents {
+            try checkHomeRules(Array(resolvedParts.dropFirst(root.count)))
+        } else if resolvedParts.count == root.count {
+            throw PathSafetyError.protectedLocation("an allowlisted root itself")
+        }
+        // A symlink that stays within home but lands somewhere protected is caught above on the resolved path.
+        return resolved
+    }
+
+    private func containing(_ parts: [String]) -> [String]? {
+        allowedRoots.first { root in
+            parts.count >= root.count && zip(root, parts).allSatisfy { $0.caseInsensitiveCompare($1) == .orderedSame }
+        }
+    }
+
+    private func checkHomeRules(_ relative: [String]) throws {
+        if relative.isEmpty { throw PathSafetyError.protectedLocation("the home folder") }
+        // Every top-level folder (Documents, Desktop, Library, .ssh, ...) is off limits as a whole.
+        if relative.count == 1 { throw PathSafetyError.protectedLocation("~/\(relative[0])") }
+
+        if relative[0].caseInsensitiveCompare("Library") == .orderedSame {
+            if relative.count == 2 { throw PathSafetyError.protectedLocation("~/Library/\(relative[1])") }
+            let inLibrary = relative.dropFirst().joined(separator: "/").lowercased()
+            for subtree in Self.protectedLibrarySubtrees {
+                let s = subtree.lowercased()
+                if inLibrary == s || inLibrary.hasPrefix(s + "/") {
+                    throw PathSafetyError.protectedLocation("~/Library/\(subtree)")
+                }
+            }
+        }
+    }
+
+    private static func components(_ path: String) -> [String] {
+        path.split(separator: "/").map(String.init)
+    }
+}

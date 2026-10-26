@@ -1,0 +1,54 @@
+import Foundation
+
+extension TargetRegistry {
+    static func systemTargets(_ c: Context) -> [CleanupTarget] {
+        [
+            CleanupTarget(
+                id: "trash", name: "Trash", category: .system, risk: .review,
+                explanation: "Items you already deleted. Emptying the Trash is permanent.",
+                detection: .paths([c.path(".Trash")]),
+                cleanAction: .deletePaths(.contents, forcePermanent: true),
+                requiresFullDiskAccess: true),
+            CleanupTarget(
+                id: "tm_local_snapshots", name: "Time Machine local snapshots", category: .system, risk: .manual,
+                explanation: "Local snapshots macOS keeps and removes on its own when space is needed. Not deleted by this app.",
+                detection: .command(CommandSpec("tmutil", ["listlocalsnapshots", "/"]), parser: .localSnapshots, fallbackPaths: []),
+                cleanAction: .none),
+            CleanupTarget(
+                id: "ios_backups", name: "iOS device backups", category: .system, risk: .manual,
+                explanation: "Backups of iPhones and iPads made through Finder. May be your only copy, so review them in Finder.",
+                detection: .paths([c.path("Library/Application Support/MobileSync/Backup")]),
+                cleanAction: .none, requiresFullDiskAccess: true),
+            CleanupTarget(
+                id: "macos_installers", name: "macOS installers", category: .system, risk: .manual,
+                explanation: "Downloaded \"Install macOS\" apps. Safe to remove by hand once you no longer need them.",
+                detection: .matching(directory: URL(fileURLWithPath: "/Applications"), prefix: "Install macOS", suffix: ".app"),
+                cleanAction: .none),
+        ]
+    }
+
+    /// Per-app entries in ~/Library/Caches, built at scan time because the folder contents vary.
+    public static func libraryCacheTargets(
+        context: Context, fs: FileSystem, runningBundleIDs: Set<String>
+    ) -> [CleanupTarget] {
+        let root = context.path("Library/Caches")
+        guard let entries = try? fs.listDirectory(root) else { return [] }
+        return entries.compactMap { entry in
+            let name = entry.name
+            guard entry.isDirectory, !entry.isSymlink, !name.hasPrefix("."),
+                  !libraryCacheExclusions.contains(name),
+                  !name.hasPrefix("com.apple."),
+                  !runningBundleIDs.contains(name) else { return nil }
+            return CleanupTarget(
+                id: "user_library_caches.\(name)", name: name, category: .system, risk: .safe,
+                explanation: "Cache folder for \(name). Apps rebuild it as needed; the app may be slower the first time it runs again.",
+                detection: .paths([entry.url]), cleanAction: .deletePaths(.itself))
+        }
+    }
+
+    /// Folders covered by dedicated targets (so they aren't counted twice) or owned by StorageHub.
+    static let libraryCacheExclusions: Set<String> = [
+        "Homebrew", "pip", "uv", "pypoetry", "CocoaPods", "Yarn", "next-swc", "turborepo",
+        "com.storagehub.app", "StorageHub",
+    ]
+}
