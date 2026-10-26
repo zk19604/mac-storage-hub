@@ -1,0 +1,50 @@
+name: StorageHub
+options:
+  bundleIdPrefix: com.storagehub
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    # Single place to change the bundle id.
+    APP_BUNDLE_ID: com.storagehub.app
+    SWIFT_VERSION: "5.10"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  StorageHubCore:
+    path: Packages/StorageHubCore
+targets:
+  StorageHub:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/StorageHub
+    dependencies:
+      - package: StorageHubCore
+    info:
+      path: App/StorageHub/Resources/Info.plist
+      properties:
+        CFBundleName: StorageHub
+        CFBundleDisplayName: StorageHub
+        LSUIElement: true
+        LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: ""
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        PRODUCT_NAME: StorageHub
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: YES
+        GENERATE_INFOPLIST_FILE: NO
+        STRICT_CONCURRENCY: complete
+schemes:
+  StorageHub:
+    build:
+      targets:
+        StorageHub: all
+    run:
+      config: Debug

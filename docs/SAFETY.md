@@ -1,0 +1,35 @@
+# SAFETY.md
+
+Deleting the wrong thing is the biggest risk. These rules are enforced in `Cleaner`, not left to the UI.
+
+## Risk tiers
+| Tier | Meaning | Examples | Behavior |
+|---|---|---|---|
+| Safe | Regenerable | caches, DerivedData, build output, package-manager caches | Can be bulk-selected via "Clean safe stuff" (still previewed) |
+| Review | Possibly valuable or costly to rebuild | Docker images, old simulators, large downloads, stale `node_modules` | Unchecked by default; user ticks deliberately |
+| Never automatic | May hold user data | Documents, Docker volumes, anything outside registered targets | Not selectable in bulk; volumes only individually, with warning |
+
+## Non-negotiable rules
+1. **Preview first, always.** Exact paths and sizes, grouped by tier. `execute` accepts only a `CleanPreview`.
+2. **Trash by default** (`FileManager.trashItem`). Permanent delete is a per-run explicit option with a second confirmation.
+3. **Containment check.** Every path is canonicalized (resolving symlinks and `..`) and must sit inside its target's declared root. Mismatch -> skip and log.
+4. **Registry only.** Nothing outside registered targets or user-configured project roots is ever removable. AI output cannot add targets.
+5. **Docker volumes** are never included unless the user ticks each volume.
+6. **Log everything.** Per-run record: timestamp, target, paths count, bytes reclaimed, mode (trash/delete), errors.
+7. **Running-process guard.** Don't clean a cache while its owning app/tool is mid-operation where detectable (e.g. warn if Xcode is running for DerivedData).
+8. **No silent retries with escalation.** A failed delete is reported, not retried harder.
+9. **Stale detection is advisory.** Staleness never auto-selects; `Review` tier.
+10. **Alert-only for security findings.** No auto-kill, no auto-delete.
+
+## Review checklist (Safety reviewer)
+- [ ] Preview shows exact paths and sizes
+- [ ] Default is Trash; permanent delete is opt-in with confirm
+- [ ] Containment verified incl. symlink escape test
+- [ ] Logged with bytes reclaimed
+- [ ] Docker volumes opt-in per volume
+- [ ] Tool missing / FDA missing degrades gracefully
+- [ ] Tests use temp-dir fixtures, never the real home
+- [ ] Cancel is the default focus in destructive dialogs
+
+## Required test cases
+Symlink pointing outside root; path with `..`; target root missing; permission denied mid-run; huge tree cancel; tool exits non-zero; duplicate paths across targets (counted once); path that changed between preview and execute (re-verify, skip if different).

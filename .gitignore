@@ -9,4 +9,4 @@ build/
 *.dmg
 *.app
 .swiftpm/
-docs/
+*.xcodeproj

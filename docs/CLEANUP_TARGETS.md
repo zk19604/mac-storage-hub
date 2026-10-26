@@ -1,0 +1,62 @@
+# CLEANUP_TARGETS.md
+
+Specification of the target registry. Targets are data. IDs are a stable contract (history DB + AI layer). Paths below are indicative and must be verified per macOS/tool version before implementing.
+
+## Target schema
+| Field | Description |
+|---|---|
+| `id` | Stable `snake_case` identifier |
+| `displayName` | UI label |
+| `category` | xcode, js, python, docker, devtools, system, stale_projects |
+| `locations` | Paths/globs, or a tool probe |
+| `risk` | safe / review / never_automatic |
+| `measure` | filesystem size, or tool command (e.g. `docker system df`) |
+| `clean` | trash paths, or tool command (e.g. `npm cache clean --force`) |
+| `requiresFDA` | bool |
+| `requiresTool` | binary name or nil |
+| `runningGuard` | process/app name to warn about, or nil |
+| `explanation` | one-line "what happens if deleted" |
+
+## Initial targets
+| ID | Category | Risk | Clean method |
+|---|---|---|---|
+| `xcode_derived_data` | xcode | safe | trash `~/Library/Developer/Xcode/DerivedData` contents |
+| `xcode_archives` | xcode | review | trash selected archives |
+| `xcode_ios_device_support` | xcode | review | trash old versions |
+| `xcode_unavailable_simulators` | xcode | review | `xcrun simctl delete unavailable` |
+| `npm_cache` | js | safe | `npm cache clean --force` or trash `~/.npm/_cacache` |
+| `pnpm_store` | js | safe | `pnpm store prune` |
+| `yarn_cache` | js | safe | `yarn cache clean` |
+| `stale_node_modules` | stale_projects | review | trash per-project folders |
+| `stale_next_cache` / `stale_turbo` | stale_projects | safe | trash per-project |
+| `stale_rust_target` / `stale_venv` | stale_projects | review | trash per-project |
+| `pip_cache` | python | safe | `pip cache purge` |
+| `uv_cache` | python | safe | `uv cache clean` |
+| `docker_dangling_images` | docker | review | `docker image prune` |
+| `docker_stopped_containers` | docker | review | `docker container prune` |
+| `docker_build_cache` | docker | review | `docker builder prune` |
+| `docker_volumes` | docker | never_automatic | per-volume, individually ticked |
+| `homebrew_cleanup` | devtools | safe | `brew cleanup` |
+| `cargo_registry_cache` | devtools | safe | trash cache dirs |
+| `gradle_cache` | devtools | review | trash caches |
+| `cocoapods_cache` | devtools | safe | `pod cache clean --all` |
+| `go_mod_cache` | devtools | safe | `go clean -modcache` |
+| `user_library_caches` | system | safe (per-app, excluding allowlist) | trash app cache subfolders |
+| `trash` | system | review | empty Trash (explicit) |
+| `ios_backups` | system | review | list, individually chosen |
+| `tm_local_snapshots` | system | review | `tmutil thinlocalsnapshots` |
+| `macos_update_downloads` | system | review | may need privileged helper (deferred) |
+
+## Stale project finder
+- Roots: user-configured (default none; onboarding suggests `~/Developer`, `~/Projects`, `~/Desktop`).
+- Artifact names: `node_modules`, `.next`, `.turbo`, `target`, `venv`, `.venv`, `build`, `dist`.
+- Stale if the parent project has no user-modified file or git activity for N days (default 30).
+- A `target`/`build`/`dist` match requires a sibling project marker (`Cargo.toml`, `package.json`, etc.) to avoid false positives.
+- Reference tools: npkill, kondo.
+
+## Rules for adding a target
+1. Verify the path and clean command on a current macOS/tool version.
+2. Pick the lowest-trust tier when unsure.
+3. Add containment tests and a fake-runner test.
+4. Add `explanation` text a non-expert understands.
+5. Never rename a shipped ID without a migration.
