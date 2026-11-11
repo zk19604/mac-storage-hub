@@ -80,17 +80,30 @@ public struct LocalFileSystem: FileSystem {
     }
 
     public func listDirectory(_ url: URL) throws -> [FSEntry] {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
-        let children = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])
-        return children.map { child in
-            let values = try? child.resourceValues(forKeys: Set(keys))
-            return FSEntry(
-                url: child,
-                isDirectory: values?.isDirectory ?? false,
-                isSymlink: values?.isSymbolicLink ?? false,
-                modified: values?.contentModificationDate
-            )
+        // Stream directory names so a hostile wide tree cannot allocate an unbounded URL array.
+        let (parentFD, name) = try SafeRemoval.parent(of: url)
+        defer { close(parentFD) }
+        let fd = openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(.EACCES) }
+        guard let stream = fdopendir(fd) else { close(fd); throw POSIXError(.EIO) }
+        defer { closedir(stream) }
+        var result: [FSEntry] = []
+        while let entry = readdir(stream) {
+            if Task.isCancelled { throw POSIXError(.ECANCELED) }
+            let childName = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(validatingCString: $0) }
+            }
+            guard let childName else { throw POSIXError(.EILSEQ) }
+            if childName == "." || childName == ".." { continue }
+            guard result.count < 10_000 else { throw POSIXError(.EFBIG) }
+            var info = stat()
+            guard fstatat(fd, childName, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            result.append(FSEntry(url: url.appendingPathComponent(childName),
+                                  isDirectory: (info.st_mode & S_IFMT) == S_IFDIR,
+                                  isSymlink: (info.st_mode & S_IFMT) == S_IFLNK,
+                                  modified: Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec))))
         }
+        return result
     }
 
     public func resolvingSymlinks(_ url: URL) -> URL {
@@ -98,43 +111,7 @@ public struct LocalFileSystem: FileSystem {
     }
 
     public func allocatedSize(of url: URL) -> SizeResult {
-        var result = SizeResult()
-        let rootValues = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-        if rootValues?.isSymbolicLink == true { return result }
-
-        if rootValues?.isDirectory != true {
-            if fm.fileExists(atPath: url.path) { addFile(url, to: &result, seen: nil) }
-            return result
-        }
-
-        let keys: [URLResourceKey] = [
-            .totalFileAllocatedSizeKey, .fileAllocatedSizeKey,
-            .isSymbolicLinkKey, .isRegularFileKey, .linkCountKey,
-        ]
-        // Errors are recorded and enumeration continues, so one locked folder doesn't sink the scan.
-        let denied = DeniedFlag()
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: keys,
-            options: [],
-            errorHandler: { _, error in
-                if Self.isPermissionError(error) { denied.set() }
-                return true
-            }
-        ) else {
-            result.hadPermissionErrors = true
-            return result
-        }
-
-        var seenHardLinks = Set<FileID>()
-        var visited = 0
-        for case let child as URL in enumerator {
-            visited += 1
-            if visited & 0x3FF == 0, Task.isCancelled { break }
-            addFile(child, to: &result, seen: &seenHardLinks)
-        }
-        result.hadPermissionErrors = denied.value
-        return result
+        SafeSizing.measure(url)
     }
 
     public func readAccess(_ url: URL) -> ReadAccess {
@@ -148,51 +125,24 @@ public struct LocalFileSystem: FileSystem {
     }
 
     public func trashItem(at url: URL) throws -> URL? {
-        if let trashHandler { return try trashHandler(url) }
-        var resulting: NSURL?
-        try fm.trashItem(at: url, resultingItemURL: &resulting)
-        return resulting as URL?
+        // Real staging is durable so an interrupted Trash operation remains recoverable.
+        // Injected Trash handlers use disposable staging and never touch the actual home.
+        let staging = trashHandler == nil
+            ? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/StorageHub/Trash Staging")
+            : url.deletingLastPathComponent()
+        return try SafeRemoval.trash(url, stagingBase: staging) { staged in
+            if let trashHandler { return try trashHandler(staged) }
+            var resulting: NSURL?
+            try fm.trashItem(at: staged, resultingItemURL: &resulting)
+            return resulting as URL?
+        }
     }
 
     public func removeItem(at url: URL) throws {
-        try fm.removeItem(at: url)
+        try SafeRemoval.remove(url)
     }
 
     // MARK: - Helpers
-
-    private struct FileID: Hashable {
-        let device: dev_t
-        let inode: ino_t
-    }
-
-    private final class DeniedFlag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var flag = false
-        func set() { lock.lock(); flag = true; lock.unlock() }
-        var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
-    }
-
-    private func addFile(_ url: URL, to result: inout SizeResult, seen: UnsafeMutablePointer<Set<FileID>>?) {
-        guard let values = try? url.resourceValues(forKeys: [
-            .totalFileAllocatedSizeKey, .fileAllocatedSizeKey,
-            .isSymbolicLinkKey, .isRegularFileKey, .linkCountKey,
-        ]) else { return }
-        if values.isSymbolicLink == true || values.isRegularFile != true { return }
-
-        if let seen, (values.linkCount ?? 1) > 1 {
-            var st = stat()
-            if lstat(url.path, &st) == 0,
-               !seen.pointee.insert(FileID(device: st.st_dev, inode: st.st_ino)).inserted {
-                return
-            }
-        }
-        result.bytes += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-        result.fileCount += 1
-    }
-
-    private func addFile(_ url: URL, to result: inout SizeResult, seen: inout Set<FileID>) {
-        withUnsafeMutablePointer(to: &seen) { addFile(url, to: &result, seen: $0) }
-    }
 
     static func isPermissionError(_ error: Error) -> Bool {
         let ns = error as NSError

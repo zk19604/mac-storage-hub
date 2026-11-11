@@ -35,10 +35,13 @@ extension TargetRegistry {
         guard let entries = try? fs.listDirectory(root) else { return [] }
         return entries.compactMap { entry in
             let name = entry.name
+            let normalized = name.precomposedStringWithCanonicalMapping.lowercased()
+            let unsafe = CharacterSet.controlCharacters.union(.init(charactersIn: "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}"))
             guard entry.isDirectory, !entry.isSymlink, !name.hasPrefix("."),
-                  !libraryCacheExclusions.contains(name),
-                  !name.hasPrefix("com.apple."),
-                  !runningBundleIDs.contains(name) else { return nil }
+                  !libraryCacheExclusions.contains(where: { $0.lowercased() == normalized }),
+                  name.utf8.count <= 255, !name.unicodeScalars.contains(where: unsafe.contains),
+                  !normalized.hasPrefix("com.apple."),
+                  !runningBundleIDs.contains(where: { $0.lowercased() == normalized }) else { return nil }
             return CleanupTarget(
                 id: "user_library_caches.\(name)", name: name, category: .system, risk: .safe,
                 explanation: "Cache folder for \(name). Apps rebuild it as needed; the app may be slower the first time it runs again.",

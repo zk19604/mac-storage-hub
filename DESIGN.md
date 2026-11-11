@@ -187,3 +187,6 @@ Notification permission is asked later, when first relevant. Step progress is sh
 | Glyph + word for state | Color-only state |
 | One solid element: the destructive confirm | Multiple competing primary buttons |
 | Label chart lines directly | Legends, area fills |
+
+## Phase 1.5 safety presentation
+Safe-tier permanent deletion remains an explicit Settings toggle, off by default. Settings explains that Trash frees no space until emptied. Every new plan resets the permanent-delete acknowledgement; the destructive button names the count and estimated size. Bulk-content previews list the exact children authorized for removal. Tool-backed cleanup is visibly blocked until its adapter can constrain deletion to the preview. Audit-log failures are shown in results. Local names, paths and errors display control/bidi scalars as visible escapes; filesystem identities retain their original bytes.

@@ -42,6 +42,14 @@ public struct CommandResult: Sendable, Equatable {
 /// "not installed" and non-zero exits explicitly.
 public protocol ProcessRunner: Sendable {
     func run(_ spec: CommandSpec) async -> CommandResult
+    /// Cleanup is a separate capability: live adapters must constrain tool-owned deletion.
+    func runCleanup(_ spec: CommandSpec) async -> CommandResult
+    var cleanupUnavailableReason: String? { get }
+}
+
+extension ProcessRunner {
+    public var cleanupUnavailableReason: String? { nil }
+    public func runCleanup(_ spec: CommandSpec) async -> CommandResult { await run(spec) }
 }
 
 /// Resolves tools only in explicit installation directories. Never consults inherited PATH or a shell.
@@ -63,6 +71,14 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._+-"))
         guard name.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
         return searchDirectories.map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    public var cleanupUnavailableReason: String? {
+        "Tool cleanup is disabled: its configuration cannot be bound to the previewed paths."
+    }
+
+    public func runCleanup(_ spec: CommandSpec) async -> CommandResult {
+        CommandResult(status: .failedToLaunch(cleanupUnavailableReason ?? "Tool cleanup is disabled"))
     }
 
     public func run(_ spec: CommandSpec) async -> CommandResult {
@@ -113,9 +129,9 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
         var pid: pid_t = 0
         let error = argv.withUnsafeBufferPointer { args in
             env.withUnsafeBufferPointer { environment in
-                posix_spawn(&pid, executable, &actions, &attributes,
-                            UnsafeMutablePointer(mutating: args.baseAddress!),
-                            UnsafeMutablePointer(mutating: environment.baseAddress!))
+                guard let argsBase = args.baseAddress, let envBase = environment.baseAddress else { return Int32(EINVAL) }
+                return posix_spawn(&pid, executable, &actions, &attributes,
+                                   UnsafeMutablePointer(mutating: argsBase), UnsafeMutablePointer(mutating: envBase))
             }
         }
         guard error == 0 else { return CommandResult(status: .failedToLaunch("Spawn failed (\(error))")) }

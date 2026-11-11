@@ -34,7 +34,11 @@ extension OutputParser {
                   let runtimes = json["devices"] as? [String: [[String: Any]]] else { return nil }
             let udids = runtimes.values.flatMap { $0 }.compactMap { $0["udid"] as? String }
             // UDIDs become path components; reject anything that isn't a plain identifier.
-            let safe = udids.filter { $0.range(of: "^[A-Za-z0-9-]+$", options: .regularExpression) != nil }
+            let safe = Set(udids.filter { value in
+                !value.isEmpty && value.utf8.count <= 128 && value.utf8.allSatisfy {
+                    (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45
+                }
+            })
             return ParsedOutput(paths: safe.sorted().map { root.appendingPathComponent($0) })
         }
     }
@@ -68,7 +72,7 @@ public enum DockerDF {
         for (suffix, factor) in units where token.hasSuffix(suffix) {
             guard let value = Double(token.dropLast(suffix.count)) else { return nil }
             let bytes = value * factor
-            guard bytes.isFinite, bytes >= 0, bytes < Double(Int64.max) else { return nil }
+            guard bytes.isFinite, bytes >= 0, bytes <= 1_125_899_906_842_624 else { return nil }
             return Int64(bytes)
         }
         return nil

@@ -25,11 +25,11 @@ struct HistoryView: View {
                             .foregroundStyle(entry.success ? Color.green : Color.orange)
                             .accessibilityLabel(entry.success ? "Succeeded" : "Failed")
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.targetID).font(.body.monospaced())
+                            Text(DisplayText.escaped(entry.targetID)).font(.body.monospaced())
                             Text("\(entry.timestamp.formatted(date: .abbreviated, time: .shortened)) · \(entry.method.label)")
                                 .font(.caption).foregroundStyle(.secondary)
                             if let error = entry.error {
-                                Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                                Text(DisplayText.escaped(error)).font(.caption).foregroundStyle(.red).lineLimit(2)
                             }
                         }
                         Spacer()

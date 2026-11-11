@@ -15,10 +15,15 @@ public actor Cleaner {
     private let clock: WallClock
     private let remeasure: Remeasure
     private var issuedPlans: [UUID: CleanPlan] = [:]
+    private var planTargets: [UUID: [CleanupTarget]] = [:]
+    private let registry: @Sendable () -> [CleanupTarget]?
+    private let projectRoots: @Sendable () -> [URL]?
 
     public init(fs: FileSystem, runner: ProcessRunner, safety: PathSafety, log: CleanLog,
                 disk: DiskSpaceService? = nil, running: RunningProcessProvider = NoRunningProcesses(),
-                clock: WallClock = SystemWallClock(), remeasure: @escaping Remeasure = { _ in nil }) {
+                clock: WallClock = SystemWallClock(),
+                registry: @escaping @Sendable () -> [CleanupTarget]? = { nil },
+                projectRoots: @escaping @Sendable () -> [URL]? = { nil }, remeasure: @escaping Remeasure = { _ in nil }) {
         self.fs = fs
         self.runner = runner
         self.safety = safety
@@ -27,6 +32,8 @@ public actor Cleaner {
         self.running = running
         self.clock = clock
         self.remeasure = remeasure
+        self.registry = registry
+        self.projectRoots = projectRoots
     }
 
     // MARK: - Plan
@@ -49,7 +56,7 @@ public actor Cleaner {
 
         let artifactsByID = Dictionary(artifacts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for id in selection.artifactIDs.sorted() {
-            guard let artifact = artifactsByID[id] else { continue }
+            guard let artifact = artifactsByID[id], validArtifact(artifact.url, kind: artifact.kind) else { continue }
             items.append(pathItem(
                 targetID: artifact.kind.targetID, name: "\(artifact.projectName) / \(artifact.kind.displayName)",
                 risk: .review, url: artifact.url, bytes: artifact.bytes, method: policy.method(for: .review),
@@ -58,8 +65,9 @@ public actor Cleaner {
 
         let (deduped, removed) = Self.dropOverlaps(items)
         let plan = CleanPlan(items: deduped, createdAt: clock.now, duplicatesRemoved: removed)
-        if issuedPlans.count >= 32 { issuedPlans.removeAll() }
+        if issuedPlans.count >= 32 { issuedPlans.removeAll(); planTargets.removeAll() }
         issuedPlans[plan.token] = plan
+        planTargets[plan.token] = targets
         return plan
     }
 
@@ -83,10 +91,12 @@ public actor Cleaner {
 
         case .command(let spec, let fallbackDeletes):
             let fallback = fallbackDeletes ? scan.resolvedPaths : []
+            let unsafePath = scan.resolvedPaths.first { (try? safety.validate($0.appendingPathComponent(".storagehub-probe"))) == nil }
+            let refusal = unsafePath.map { reason(for: $0.appendingPathComponent(".storagehub-probe")) } ?? runner.cleanupUnavailableReason
             return [CleanPlanItem(
                 id: "\(target.id)|\(spec.display)", targetID: target.id, name: target.name, risk: target.risk,
                 action: .command(spec, fallbackPaths: fallback), method: .command, fallbackMethod: defaultMethod,
-                estimatedBytes: scan.bytes, canonicalPath: nil, warnings: warnings, refusal: nil)]
+                estimatedBytes: scan.bytes, canonicalPath: nil, warnings: warnings, refusal: refusal)]
 
         case .deletePaths(let scope, let forcePermanent):
             let method: DeletionMethod = forcePermanent ? .permanent : defaultMethod
@@ -124,7 +134,7 @@ public actor Cleaner {
                 action: .removeContents(root, childCount: children.count), method: method, fallbackMethod: method,
                 estimatedBytes: fs.allocatedSize(of: root).bytes,
                 canonicalPath: refusal == nil ? (try? safety.validate(probe))?.deletingLastPathComponent() : nil,
-                warnings: warnings, refusal: refusal)]
+                previewedChildren: children.map(\.url), warnings: warnings, refusal: refusal)]
         }
         return children.map { child in
             pathItem(targetID: target.id, name: "\(target.name): \(child.name)", risk: target.risk, url: child.url,
@@ -179,17 +189,35 @@ public actor Cleaner {
     public func execute(_ plan: CleanPlan, dryRun: Bool,
                         onEvent: (@Sendable (CleanEvent) -> Void)? = nil) async -> CleanReport {
         let authorized = issuedPlans[plan.token] == plan
-        if !dryRun { issuedPlans.removeValue(forKey: plan.token) }
+        let liveTargets = registry() ?? planTargets[plan.token] ?? []
+        if !dryRun { issuedPlans.removeValue(forKey: plan.token); planTargets.removeValue(forKey: plan.token) }
         let started = clock.now
         let freeBefore = try? disk?.current().availableBytes
         var results: [ItemResult] = []
         var entries: [CleanLogEntry] = []
+        var loggingError: String?
 
         for item in plan.items {
+            let logID = UUID()
+            if !dryRun {
+                let intent = CleanLogEntry(id: logID, timestamp: clock.now, targetID: item.targetID,
+                                           paths: [item.displayDescription], method: item.method,
+                                           bytesEstimated: item.estimatedBytes, bytesReclaimed: 0, success: false,
+                                           error: "Action started; completion not recorded")
+                do { try await log.append([intent]) } catch {
+                    loggingError = "Cleanup stopped because its audit log could not be written. Check disk space and log permissions."
+                    let result = makeResult(item, .failed("Audit log unavailable; nothing executed"), reclaimed: 0, paths: [])
+                    results.append(result)
+                    onEvent?(.finished(result))
+                    continue
+                }
+            }
             onEvent?(.started(item))
             let result: ItemResult
             if !authorized {
                 result = makeResult(item, .refused("Unknown or already executed plan"), reclaimed: 0, paths: [])
+            } else if !stillRegistered(item, targets: registry() ?? liveTargets) {
+                result = makeResult(item, .refused("Target no longer matches the registry or project roots"), reclaimed: 0, paths: [])
             } else if let refusal = item.refusal {
                 result = makeResult(item, .refused(refusal), reclaimed: 0, paths: [])
             } else if Task.isCancelled {
@@ -198,16 +226,64 @@ public actor Cleaner {
                 result = makeResult(item, .dryRun, reclaimed: 0, paths: [])
             } else {
                 result = await run(item)
-                entries.append(logEntry(for: result, at: clock.now))
             }
+            if !dryRun { entries.append(logEntry(for: result, at: clock.now, id: logID)) }
             results.append(result)
             onEvent?(.finished(result))
         }
 
-        if !dryRun { try? await log.append(entries) }
+        if !dryRun {
+            do { try await log.append(entries) } catch { loggingError = "Cleanup log could not be written. Check available disk space and log permissions." }
+        }
         let freeAfter = try? disk?.current().availableBytes
         return CleanReport(results: results, dryRun: dryRun, startedAt: started,
-                           freeSpaceBefore: freeBefore, freeSpaceAfter: freeAfter)
+                           loggingError: loggingError, freeSpaceBefore: freeBefore, freeSpaceAfter: freeAfter)
+    }
+
+    private func validArtifact(_ url: URL, kind: ArtifactKind) -> Bool {
+        guard !fs.isSymlink(url), fs.isDirectory(url) else { return false }
+        if let roots = projectRoots() {
+            guard roots.contains(where: { root in
+                guard !fs.isSymlink(root), let canonical = try? safety.validate(url) else { return false }
+                let base = fs.resolvingSymlinks(root).standardizedFileURL.path
+                return canonical.path.hasPrefix(base + "/")
+            }) else { return false }
+        }
+        let siblings = Set(((try? fs.listDirectory(url.deletingLastPathComponent())) ?? []).map(\.name))
+        return ProjectArtifactScanner.match(FSEntry(url: url, isDirectory: true, isSymlink: false, modified: nil),
+                                            siblings: siblings, fs: fs) == kind
+    }
+
+    private func stillRegistered(_ item: CleanPlanItem, targets: [CleanupTarget]) -> Bool {
+        guard let target = targets.first(where: { $0.id == item.targetID && $0.risk != .manual }) else {
+            guard case .removePath(let url) = item.action,
+                  let kind = ArtifactKind.allCases.first(where: { $0.targetID == item.targetID }) else { return false }
+            return validArtifact(url, kind: kind)
+        }
+        if case .command(let command, _) = item.action {
+            if case .command(let expected, _) = target.cleanAction { return command == expected }
+            return false
+        }
+        let roots: [URL]
+        switch target.detection {
+        case .paths(let paths): roots = paths
+        case .command(_, _, let fallback): roots = fallback
+        case .matching(let directory, let prefix, let suffix):
+            roots = ((try? fs.listDirectory(directory)) ?? []).filter {
+                !$0.isSymlink && $0.name.hasPrefix(prefix) && $0.name.hasSuffix(suffix)
+            }.map(\.url)
+        }
+        let path: URL
+        switch item.action {
+        case .removePath(let url), .removeContents(let url, _): path = url
+        case .command: return false
+        }
+        guard case .deletePaths(let scope, _) = target.cleanAction else { return false }
+        return roots.contains { root in
+            if scope == .itself { return root.standardizedFileURL.path == path.standardizedFileURL.path }
+            return root.standardizedFileURL.path == path.standardizedFileURL.path ||
+                   path.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path
+        }
     }
 
     private func run(_ item: CleanPlanItem) async -> ItemResult {
@@ -262,7 +338,7 @@ public actor Cleaner {
         let before = fs.allocatedSize(of: root).bytes
         var removed: [String] = []
         var errors: [String] = []
-        for child in children {
+        for child in children where item.previewedChildren.contains(child.url) {
             if Task.isCancelled { errors.append("Cancelled"); break }
             do {
                 _ = try safety.validate(child.url)
@@ -275,12 +351,12 @@ public actor Cleaner {
         let after = fs.allocatedSize(of: root).bytes
         let reclaimed = max(0, before - after)
         if errors.isEmpty { return makeResult(item, .succeeded, reclaimed: reclaimed, paths: removed) }
-        let summary = "\(errors.count) item(s) not removed: \(errors.first ?? "")"
+        let summary = "\(errors.count) item(s) not removed: " + errors.joined(separator: "; ")
         return makeResult(item, removed.isEmpty ? .failed(summary) : .partial(summary), reclaimed: reclaimed, paths: removed)
     }
 
     private func runCommand(_ item: CleanPlanItem, spec: CommandSpec, fallback: [URL]) async -> ItemResult {
-        let result = await runner.run(spec)
+        let result = await runner.runCleanup(spec)
         switch result.status {
         case .exited(0):
             // Prefer the re-measured difference over the pre-clean estimate.
@@ -340,14 +416,14 @@ public actor Cleaner {
                    bytesEstimated: item.estimatedBytes, bytesReclaimed: reclaimed, removedPaths: paths)
     }
 
-    private func logEntry(for result: ItemResult, at date: Date) -> CleanLogEntry {
+    private func logEntry(for result: ItemResult, at date: Date, id: UUID) -> CleanLogEntry {
         let error: String?
         switch result.outcome {
         case .failed(let m), .partial(let m), .skipped(let m), .refused(let m): error = m
         case .succeeded, .dryRun: error = nil
         }
         return CleanLogEntry(
-            timestamp: date, targetID: result.targetID, paths: Array(result.removedPaths.prefix(200)),
+            id: id, timestamp: date, targetID: result.targetID, paths: result.removedPaths,
             method: result.method, bytesEstimated: result.bytesEstimated, bytesReclaimed: result.bytesReclaimed,
             success: result.outcome.isSuccess, error: error)
     }

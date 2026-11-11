@@ -52,7 +52,7 @@ struct ArtifactsView: View {
                             ForEach(group.items) { ArtifactRow(artifact: $0) }
                         } header: {
                             HStack {
-                                Text(group.name).font(.headline)
+                                Text(DisplayText.escaped(group.name)).font(.headline)
                                 if group.isStale { StaleBadge() }
                                 Spacer()
                                 Text("Last modified \(group.modified.formatted(date: .abbreviated, time: .omitted))")
@@ -118,7 +118,7 @@ private struct ArtifactRow: View {
                     Text(artifact.kind.displayName)
                     RiskBadge(risk: .review)
                 }
-                Text(artifact.url.path)
+                Text(DisplayText.escaped(artifact.url.path))
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }

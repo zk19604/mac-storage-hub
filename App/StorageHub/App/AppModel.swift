@@ -12,6 +12,9 @@ enum AppSheet: Identifiable {
 private final class TargetBox: @unchecked Sendable {
     private let lock = NSLock()
     private var targets: [String: CleanupTarget] = [:]
+    private var roots: [URL] = []
+    func setRoots(_ list: [String]) { lock.withLock { roots = list.map { URL(fileURLWithPath: $0) } } }
+    func getRoots() -> [URL] { lock.withLock { roots } }
     func set(_ list: [CleanupTarget]) { lock.withLock { targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) } }
     func get(_ id: String) -> CleanupTarget? { lock.withLock { targets[id] } }
 }
@@ -78,7 +81,10 @@ final class AppModel {
         cache = ScanCacheStore(url: paths.scanCache)
         cleaner = Cleaner(
             fs: fs, runner: runner, safety: PathSafety(home: home, fs: fs), log: log, disk: disk, running: running,
-            remeasure: { id in
+            registry: { [home = home, fs = fs, running = running] in
+                TargetRegistry.staticTargets(.init(home: home)) + TargetRegistry.libraryCacheTargets(
+                    context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+            }, projectRoots: { box.getRoots() }, remeasure: { id in
                 guard let target = box.get(id) else { return nil }
                 return await scanner.measure(target).bytes
             })
@@ -222,20 +228,7 @@ final class AppModel {
     }
 
     private func apply(_ results: [TargetScan], _ found: [ProjectArtifact], date: Date, preselect: Bool) {
-        // A cached snapshot may include per-app cache targets we haven't rebuilt yet.
-        let known = Set(targets.map(\.id))
-        let missing = results.filter { !known.contains($0.id) && $0.id.hasPrefix("user_library_caches.") }
-        if !missing.isEmpty {
-            let extra = missing.map { scan -> CleanupTarget in
-                let name = String(scan.id.dropFirst("user_library_caches.".count))
-                return CleanupTarget(
-                    id: scan.id, name: name, category: .system, risk: .safe,
-                    explanation: "Cache folder for \(name). Apps rebuild it as needed.",
-                    detection: .paths(scan.resolvedPaths), cleanAction: .deletePaths(.itself))
-            }
-            targets += extra
-            targetBox.set(targets)
-        }
+        // Cache entries are display data. Only a live registry can define cleanable targets.
         scans = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         artifacts = found
         lastScanDate = date
@@ -274,8 +267,17 @@ final class AppModel {
         guard !isPreparingPlan, !isCleaning else { return }
         isPreparingPlan = true
         running.refresh()
+        targetBox.setRoots(settings.projectRoots)
+        // Rebuild from live registry and rediscover selected artifacts; cached paths are never authority.
+        let liveTargets = TargetRegistry.staticTargets() + TargetRegistry.libraryCacheTargets(
+            context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+        targets = liveTargets
+        targetBox.set(liveTargets)
+        let fresh = await scanner.scan(liveTargets.filter { targetIDs.contains($0.id) })
+        let liveArtifacts = artifactIDs.isEmpty ? [] : await artifactScanner.scan(ArtifactScanConfig(
+            roots: settings.projectRoots.map { URL(fileURLWithPath: $0) }, staleDays: settings.staleDays))
         let built = await cleaner.makePlan(
-            targets: targets, scans: scans, artifacts: artifacts,
+            targets: liveTargets, scans: Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), artifacts: liveArtifacts,
             selection: CleanSelection(targetIDs: targetIDs, artifactIDs: artifactIDs),
             policy: settings.deletionPolicy)
         plan = built
@@ -287,10 +289,12 @@ final class AppModel {
 
     func execute(dryRun: Bool) {
         guard let plan, !isCleaning else { return }
+        running.refresh()
+        targetBox.setRoots(settings.projectRoots)
         isCleaning = true
         liveResults = []
         cleanTask = Task {
-            let result = await cleaner.execute(plan, dryRun: dryRun) { [weak self] event in
+            let result = await cleaner.execute(plan, dryRun: dryRun) { [weak self = self] event in
                 Task { @MainActor in
                     switch event {
                     case .started(let item): self?.currentItemName = item.name

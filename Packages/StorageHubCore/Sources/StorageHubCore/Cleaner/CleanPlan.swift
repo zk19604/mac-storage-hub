@@ -58,6 +58,7 @@ public struct CleanPlanItem: Identifiable, Sendable, Equatable {
     public let estimatedBytes: Int64
     /// Canonical path validated by PathSafety at plan time; re-checked at execute time.
     public let canonicalPath: URL?
+    public var previewedChildren: [URL] = []
     public var warnings: [String]
     /// Set when PathSafety blocked the item. It stays visible in the preview but never runs.
     public var refusal: String?
@@ -67,14 +68,15 @@ public struct CleanPlanItem: Identifiable, Sendable, Equatable {
     public var displayDescription: String {
         switch action {
         case .removePath(let url): url.path
-        case .removeContents(let url, let count): "\(url.path)  (contents, \(count) items)"
+        case .removeContents(let url, let count): "\(url.path)  (contents, \(count) items)" + previewedChildren.map { "\n" + $0.path }.joined()
         case .command(let spec, _): spec.display
         }
     }
 }
 
-public struct CleanPlan: Sendable, Equatable {
-    let token = UUID()
+public struct CleanPlan: Sendable, Equatable, Identifiable {
+    public let id = UUID()
+    var token: UUID { id }
     public let items: [CleanPlanItem]
     public let createdAt: Date
     /// Items dropped because another selected item already covers the same path.
@@ -123,6 +125,7 @@ public struct CleanReport: Sendable {
     public let results: [ItemResult]
     public let dryRun: Bool
     public let startedAt: Date
+    public let loggingError: String?
     public let freeSpaceBefore: Int64?
     public let freeSpaceAfter: Int64?
 

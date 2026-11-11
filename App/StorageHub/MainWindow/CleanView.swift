@@ -107,9 +107,9 @@ private struct TargetRow: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(target.name)
+                Text(DisplayText.escaped(target.name))
                 if let note = note(for: scan) {
-                    Text(note).font(.caption).foregroundStyle(.secondary)
+                    Text(DisplayText.escaped(note)).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -157,15 +157,15 @@ private struct TargetRow: View {
 
     private func info(_ scan: TargetScan?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(target.name).font(.headline)
-            Text(target.explanation)
+            Text(DisplayText.escaped(target.name)).font(.headline)
+            Text(DisplayText.escaped(target.explanation))
             if target.risk == .review {
                 Label("Review tier: opt in deliberately. Items go to the Trash by default.", systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.orange)
             }
             if let paths = scan?.resolvedPaths, !paths.isEmpty {
                 Divider()
-                ForEach(paths, id: \.self) { Text($0.path).font(.caption.monospaced()).textSelection(.enabled) }
+                ForEach(paths, id: \.self) { Text(DisplayText.escaped($0.path)).font(.caption.monospaced()).textSelection(.enabled) }
             }
             Text("ID: \(target.id)").font(.caption).foregroundStyle(.secondary)
         }

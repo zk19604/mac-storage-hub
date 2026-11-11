@@ -97,6 +97,7 @@ public struct ArtifactScanConfig: Sendable {
 public actor ProjectArtifactScanner {
     private let fs: FileSystem
     private let clock: WallClock
+    private let home: URL
 
     private static let projectMarkers = [
         "package.json", "Cargo.toml", "Podfile", "pyproject.toml", "requirements.txt", "setup.py", "Pipfile", ".git",
@@ -107,20 +108,24 @@ public actor ProjectArtifactScanner {
         "uv.lock", "poetry.lock", "Pipfile", "Pipfile.lock",
     ]
 
-    public init(fs: FileSystem, clock: WallClock = SystemWallClock()) {
+    public init(fs: FileSystem, clock: WallClock = SystemWallClock(), home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.fs = fs
         self.clock = clock
+        self.home = fs.resolvingSymlinks(home).standardizedFileURL
     }
 
     public func scan(_ config: ArtifactScanConfig,
                      onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async -> [ProjectArtifact] {
         let fs = self.fs
         var hits: [(URL, ArtifactKind, URL)] = []   // artifact, kind, root it was found under
-        for root in config.roots.prefix(64) where fs.isDirectory(root) && !fs.isSymlink(root) && root.path != "/" {
-            // Home and filesystem roots are never useful project scopes.
-            guard fs.exists(root.appendingPathComponent("Library")) == false ||
-                  fs.exists(root.appendingPathComponent("Documents")) == false else { continue }
+        for root in config.roots.prefix(64) where fs.isDirectory(root) {
+            let canonical = fs.resolvingSymlinks(root).standardizedFileURL
+            let folded = canonical.path.precomposedStringWithCanonicalMapping.lowercased()
+            guard !["/", "/users", "/system", "/library", "/applications", "/usr", "/private", "/volumes",
+                    home.path.precomposedStringWithCanonicalMapping.lowercased()].contains(folded),
+                  !Self.hasLinkedComponent(root, fs: fs) else { continue }
             for (url, kind) in Self.discover(in: root, fs: fs, maxDepth: config.maxDepth) {
+                if hits.count >= 10_000 { break }
                 hits.append((url, kind, root))
             }
             if Task.isCancelled { return [] }
@@ -180,6 +185,15 @@ public actor ProjectArtifactScanner {
         return artifacts
     }
 
+    private static func hasLinkedComponent(_ root: URL, fs: FileSystem) -> Bool {
+        var current = root
+        while current.path != "/" {
+            if !["/var", "/tmp", "/etc"].contains(current.path), fs.isSymlink(current) { return true }
+            current.deleteLastPathComponent()
+        }
+        return false
+    }
+
     // MARK: - Discovery
 
     /// Depth-first walk. A match is recorded and never descended into (the `skipDescendants` rule);
@@ -188,12 +202,16 @@ public actor ProjectArtifactScanner {
         var found: [(URL, ArtifactKind)] = []
         var stack: [(URL, Int)] = [(root, 0)]
         var visited = 0
+        var entryBudget = 10_000
         while let (directory, depth) = stack.popLast() {
             if Task.isCancelled || visited >= 10_000 { break }
             visited += 1
             guard let entries = try? fs.listDirectory(directory) else { continue }
             let siblings = Set(entries.map(\.name))
-            for entry in entries where entry.isDirectory && !entry.isSymlink {
+            for entry in entries.prefix(10_000) {
+                if entryBudget == 0 || found.count >= 10_000 { return found }
+                entryBudget -= 1
+                guard entry.isDirectory && !entry.isSymlink else { continue }
                 if let kind = match(entry, siblings: siblings, fs: fs) {
                     found.append((entry.url, kind))
                     continue

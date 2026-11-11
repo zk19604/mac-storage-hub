@@ -36,8 +36,13 @@ public struct PathSafety: Sendable {
     public init(home: URL, extraAllowedRoots: [URL] = [], fs: FileSystem) {
         self.fs = fs
         self.homeComponents = Self.components(fs.resolvingSymlinks(home.standardizedFileURL).path)
-        self.allowedRoots = [homeComponents] + extraAllowedRoots.map {
-            Self.components(fs.resolvingSymlinks($0.standardizedFileURL).path)
+        self.allowedRoots = [homeComponents] + extraAllowedRoots.compactMap {
+            let parts = Self.components(fs.resolvingSymlinks($0.standardizedFileURL).path)
+            let path = "/" + parts.joined(separator: "/").lowercased()
+            guard parts.count >= 2, path != "/private", !["/system", "/library", "/applications", "/usr", "/bin", "/sbin"].contains(where: {
+                path == $0 || path.hasPrefix($0 + "/")
+            }) else { return nil }
+            return parts
         }
     }
 
@@ -96,6 +101,10 @@ public struct PathSafety: Sendable {
         if relative.isEmpty { throw PathSafetyError.protectedLocation("the home folder") }
         // Every top-level folder (Documents, Desktop, Library, .ssh, ...) is off limits as a whole.
         if relative.count == 1 { throw PathSafetyError.protectedLocation("~/\(relative[0])") }
+
+        if ["Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", ".ssh", ".gnupg"].contains(where: {
+            relative[0].caseInsensitiveCompare($0) == .orderedSame
+        }) { throw PathSafetyError.protectedLocation("user data or credentials") }
 
         if relative[0].caseInsensitiveCompare("Library") == .orderedSame {
             if relative.count == 2 { throw PathSafetyError.protectedLocation("~/Library/\(relative[1])") }

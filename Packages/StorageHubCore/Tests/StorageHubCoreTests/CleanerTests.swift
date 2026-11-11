@@ -420,3 +420,14 @@ extension CleanerTests {
         #expect(await rig.log.read().isEmpty)
     }
 }
+
+extension CleanerTests {
+    @Test func duplicateRegistryRowsDoNotTrapPlanDeduplication() async throws {
+        let rig = try Rig()
+        let path = try rig.t.dir("home/.cache/tool")
+        let target = rig.target("cache", paths: [path], action: .deletePaths(.itself))
+        let plan = await rig.cleaner.makePlan(targets: [target, target], scans: ["cache": TargetScan(id: "cache", resolvedPaths: [path])], artifacts: [], selection: .init(targetIDs: ["cache"]), policy: .init())
+        #expect(plan.items.count == 1)
+        #expect(plan.duplicatesRemoved == 1)
+    }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct ScanProgress: Sendable, Equatable {
     public let completed: Int
@@ -183,25 +184,72 @@ public struct ScanSnapshot: Codable, Sendable, Equatable {
 public actor ScanCacheStore {
     private let url: URL
     private var memory: ScanSnapshot?
+    private let storage: ScanCacheStorage
 
-    public init(url: URL) { self.url = url }
+    public init(url: URL, storage: ScanCacheStorage = LocalScanCacheStorage()) { self.url = url; self.storage = storage }
 
     public func load() -> ScanSnapshot? {
         if let memory { return memory }
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = try? storage.read(url), data.count <= 16_777_216 else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        memory = try? decoder.decode(ScanSnapshot.self, from: data)
+        guard let decoded = try? decoder.decode(ScanSnapshot.self, from: data), Self.valid(decoded) else { return nil }
+        memory = decoded
         return memory
     }
 
     public func save(_ snapshot: ScanSnapshot) {
+        guard Self.valid(snapshot) else { return }
         memory = snapshot
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(snapshot) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        guard let data = try? encoder.encode(snapshot), data.count <= 16_777_216 else { return }
+        try? storage.write(data, to: url)
+    }
+}
+
+
+extension ScanCacheStore {
+    private static func valid(_ snapshot: ScanSnapshot) -> Bool {
+        guard snapshot.targets.count <= 1000, snapshot.artifacts.count <= 10_000 else { return false }
+        var total: Int64 = 0
+        for bytes in snapshot.targets.map(\.bytes) + snapshot.artifacts.map(\.bytes) {
+            let (sum, overflow) = total.addingReportingOverflow(bytes)
+            guard bytes >= 0, !overflow else { return false }
+            total = sum
+        }
+        return snapshot.targets.allSatisfy { $0.id.utf8.count <= 1024 && $0.resolvedPaths.count <= 10_000 }
+    }
+}
+
+public protocol ScanCacheStorage: Sendable {
+    func read(_ url: URL) throws -> Data
+    func write(_ data: Data, to url: URL) throws
+}
+
+public struct LocalScanCacheStorage: ScanCacheStorage {
+    public init() {}
+    public func read(_ url: URL) throws -> Data { try LocalCleanLogStorage().read(url) }
+    public func write(_ data: Data, to url: URL) throws {
+        let parentFD = try SafeRemoval.directory(url.deletingLastPathComponent(), create: true)
+        let name = url.lastPathComponent
+        defer { close(parentFD) }
+        let temporaryName = ".storagehub-cache-" + UUID().uuidString
+        let fd = openat(parentFD, temporaryName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        defer { close(fd); _ = unlinkat(parentFD, temporaryName, 0) }
+        try data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let count = Darwin.write(fd, base.advanced(by: offset), buffer.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw POSIXError(.EIO) }
+                offset += count
+            }
+        }
+        guard fsync(fd) == 0, renameat(parentFD, temporaryName, parentFD, name) == 0 else { throw POSIXError(.EIO) }
+        guard fsync(parentFD) == 0 else { throw POSIXError(.EIO) }
     }
 }

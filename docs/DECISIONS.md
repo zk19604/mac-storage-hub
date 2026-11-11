@@ -50,3 +50,18 @@ Context: PATH lookup through a login shell executed startup files, unlimited pip
 
 ## 026 - Private, locked JSONL audit log
 Decision: inject CleanLogStorage; local storage uses no-follow opens, regular-file/single-link/owner checks, 0600 mode, flock across instances, fsync, and a 16 MiB read limit. A partial final line is terminated before append. Consequence: log write failures must be reported; oversized history is unavailable until archived by the user. Logs intentionally contain exact local cleanup paths and never leave the machine.
+
+## 027 - Descriptor-relative deletion and bounded sizing
+Context: validating a path and then calling a path-based recursive API leaves a parent-symlink race. Decision: open each parent with O_NOFOLLOW, recurse with fstatat/openat/unlinkat, preserve inode identity for directory removal, and refuse crossing mount boundaries. Sizing uses the same no-follow descriptor traversal, deduplicating hard links. Consequence: unreadable, linked, overly deep or oversized trees produce partial/refused results rather than escalation. Raw filenames that cannot be represented as UTF-8 are refused or skipped.
+
+## 028 - Stage Trash moves and fail closed across volumes
+Decision: rename from the held parent descriptor into a random 0700 staging directory in durable Application Support, then call the Trash API on that private path. A failed Trash move restores the original name without overwrite; failed restoration reports the recovery path and preserves the staged data. Consequence: cross-volume staging is refused; external-volume Trash requires a future same-volume staging design. No permanent-delete fallback occurs.
+
+## 029 - Disable unconstrained live tool cleanup
+Context: shell-free argument arrays still cannot bind a tool's configuration-driven deletion to a previewed filesystem allowlist. Decision: LocalProcessRunner refuses runCleanup and exposes the reason in previews. Read-only tool measurement remains available; fake runners keep testing command result/error/fallback handling. Consequence: Docker prune, package-manager cleanup and simctl deletion are intentionally unavailable in the live app until constrained adapters have their own security review. This is a safety restriction, not an assertion that those tools are safe.
+
+## 030 - Durable cleanup intents before mutation
+Decision: persist and fsync a pending audit entry before each action, then append a completion with the same UUID. History displays the latest entry per UUID. Failure to persist intent prevents that action; failure to persist completion is reported and leaves a pending entry. Consequence: a crash or disk-full event cannot silently erase evidence that an action started. Refusals and cancellation are logged too; dry runs create no log.
+
+## 031 - Escape untrusted UI labels without changing filesystem identities
+Decision: display control, formatting and bidi scalars as visible Unicode escapes, double literal backslashes, and bound display strings to 4096 UTF-8 bytes plus an ellipsis. Dynamic cache names containing control/bidi scalars are excluded. Destructive previews reset permanent confirmation for every plan identity. Consequence: filesystem operations use original URLs; very long display text is visibly shortened. Bulk child paths are individually rendered so each remains inspectable.

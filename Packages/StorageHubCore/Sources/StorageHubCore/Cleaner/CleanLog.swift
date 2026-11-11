@@ -54,9 +54,10 @@ public actor CleanLog {
         guard let data = try? storage.read(url) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        var seen = Set<UUID>()
         return data.split(separator: 0x0A).compactMap {
             try? decoder.decode(CleanLogEntry.self, from: Data($0))
-        }.reversed()
+        }.reversed().filter { seen.insert($0.id).inserted }
     }
 
     /// Bytes removed by successful actions. Includes Trash moves, which free space only once the Trash is emptied.
@@ -77,11 +78,10 @@ public protocol CleanLogStorage: Sendable {
 public struct LocalCleanLogStorage: CleanLogStorage {
     public init() {}
     private func openLog(_ url: URL, writing: Bool) throws -> Int32 {
-        if writing {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-        }
-        let fd = open(url.path, (writing ? O_RDWR | O_CREAT | O_APPEND : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let parentFD = try SafeRemoval.directory(url.deletingLastPathComponent(), create: writing)
+        let name = url.lastPathComponent
+        defer { close(parentFD) }
+        let fd = openat(parentFD, name, (writing ? O_RDWR | O_CREAT | O_APPEND : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1,

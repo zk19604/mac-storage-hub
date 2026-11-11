@@ -71,3 +71,6 @@ Specification of the target registry. Targets are data. IDs are a stable contrac
 - `js_framework_caches` (`~/Library/Caches/next-swc`, `turborepo`) is unverified on a current install; it simply shows nothing if the folders are absent.
 - Env overrides honoured: `NPM_CONFIG_CACHE`, `CARGO_HOME`, `GRADLE_USER_HOME`, `BUN_INSTALL`. Tools that report their own path (pnpm, yarn, pip, uv, brew, go) are asked first.
 
+
+## Phase 1.5 safety restriction
+Live tool-backed cleanup is disabled because tool configuration cannot be bound to the preview's path allowlist (ADR 029). Such targets still measure and show a blocked preview; no prune, cache-purge or simctl-delete command executes. Filesystem targets remain available through descriptor-relative validation and removal. Dynamic Library cache exclusions compare case-insensitively and reject control/bidi names. Env overrides never bypass PathSafety; user-data subtrees remain protected even when a tool or environment points there.

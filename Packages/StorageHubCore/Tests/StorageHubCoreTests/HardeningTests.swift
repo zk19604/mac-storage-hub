@@ -227,7 +227,7 @@ extension HardeningTests {
         try t.file("home/project/node_modules/keep", bytes: 100)
         try t.symlink("alias", to: home)
         let scanner = ProjectArtifactScanner(fs: LocalFileSystem(), home: home)
-        #expect(await scanner.scan(.init(roots: [home, URL(fileURLWithPath: "/"), t.path("alias/project")])).isEmpty)
+        #expect(await scanner.scan(.init(roots: [home, t.path("HOME"), URL(fileURLWithPath: "/"), t.path("alias/project")])).isEmpty)
     }
 
     @Test func liveToolCleanupFailsClosed() async throws {
@@ -293,5 +293,191 @@ extension HardeningTests {
                 #expect(throws: PathSafetyError.self) { try safety.validate(path: base) }
             }
         }
+    }
+}
+
+private struct FailingCleanLogStorage: CleanLogStorage {
+    func append(_ data: Data, to url: URL) throws { throw POSIXError(.ENOSPC) }
+    func read(_ url: URL) throws -> Data { Data() }
+}
+
+extension HardeningTests {
+    @Test func unavailableAuditLogPreventsDeletion() async throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        let cache = try t.dir("home/.cache/tool")
+        let keep = try t.file("home/.cache/tool/keep", bytes: 100)
+        let fs = LocalFileSystem()
+        let cleaner = Cleaner(fs: fs, runner: FakeProcessRunner(), safety: PathSafety(home: home, fs: fs),
+                              log: CleanLog(url: t.path("log"), storage: FailingCleanLogStorage()))
+        let target = CleanupTarget(id: "cache", name: "cache", category: .devtools, risk: .safe, explanation: "",
+                                   detection: .paths([cache]), cleanAction: .deletePaths(.itself))
+        let plan = await cleaner.makePlan(targets: [target], scans: ["cache": TargetScan(id: "cache", bytes: 100, resolvedPaths: [cache])], artifacts: [], selection: .init(targetIDs: ["cache"]), policy: .init(safeTier: .permanent))
+        let result = await cleaner.execute(plan, dryRun: false)
+        #expect(FileManager.default.fileExists(atPath: keep.path))
+        #expect(result.loggingError != nil)
+        #expect(result.results.allSatisfy { !$0.outcome.isSuccess })
+    }
+}
+
+extension HardeningTests {
+    @Test func untrustedDisplayEscapesControlsAndBoundsLength() {
+        #expect(DisplayText.escaped("a\n\r\u{202e}b") == "a\\u{A}\\u{D}\\u{202E}b")
+        #expect(DisplayText.escaped("a\\u{202E}") == "a\\\\u{202E}")
+        #expect(DisplayText.escaped(String(repeating: "x", count: 100_000)).utf8.count <= 4100)
+        #expect(DisplayText.escaped("normal cache é") == "normal cache é")
+    }
+}
+
+extension HardeningTests {
+    @Test func simulatorIdentifiersRejectTrailingNewlineAndExcessLength() throws {
+        let root = URL(fileURLWithPath: "/fixture")
+        for identifier in ["ABC\n", String(repeating: "A", count: 4096)] {
+            let json = try JSONSerialization.data(withJSONObject: ["devices": ["runtime": [["udid": identifier]]]])
+            let parsed = OutputParser.simctlUnavailableDevices(devicesRoot: root).parse(String(decoding: json, as: UTF8.self))
+            #expect(parsed?.paths.isEmpty == true)
+        }
+    }
+
+    @Test func logParentLinkCannotRedirectWrites() async throws {
+        let t = try TempDir()
+        let protected = try t.dir("protected")
+        try t.symlink("logs", to: protected)
+        let entry = CleanLogEntry(timestamp: Date(), targetID: "x", paths: [], method: .trash,
+                                  bytesEstimated: 0, bytesReclaimed: 0, success: true, error: nil)
+        do { try await CleanLog(url: t.path("logs/log")).append([entry]); Issue.record("parent alias accepted") } catch {}
+        #expect(!FileManager.default.fileExists(atPath: protected.appendingPathComponent("log").path))
+    }
+
+    @Test func cacheWriteIsAtomicPrivateAndDoesNotFollowDestinationLink() throws {
+        let t = try TempDir()
+        let keep = try t.file("keep", bytes: 16)
+        try t.symlink("cache", to: keep)
+        try LocalScanCacheStorage().write(Data("cache".utf8), to: t.path("cache"))
+        #expect(try Data(contentsOf: keep).count == 16)
+        #expect(try Data(contentsOf: t.path("cache")) == Data("cache".utf8))
+        let mode = try FileManager.default.attributesOfItem(atPath: t.path("cache").path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o600)
+    }
+
+    @Test func oversizedLogAndSnapshotAreRefused() async throws {
+        let t = try TempDir()
+        let file = try t.file("huge")
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 16_777_217)
+        try handle.close()
+        #expect(await CleanLog(url: file).read().isEmpty)
+        #expect(await ScanCacheStore(url: file).load() == nil)
+    }
+
+    @Test func executeRechecksLiveRegistryAndRejectsUnissuedPlans() async throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        let cache = try t.dir("home/.cache/tool")
+        let fs = LocalFileSystem()
+        let cleaner = Cleaner(fs: fs, runner: FakeProcessRunner(), safety: PathSafety(home: home, fs: fs),
+                              log: CleanLog(url: t.path("log")), registry: { [] })
+        let target = CleanupTarget(id: "cache", name: "cache", category: .devtools, risk: .safe, explanation: "",
+                                   detection: .paths([cache]), cleanAction: .deletePaths(.itself))
+        let plan = await cleaner.makePlan(targets: [target], scans: ["cache": TargetScan(id: "cache", resolvedPaths: [cache])], artifacts: [], selection: .init(targetIDs: ["cache"]), policy: .init(safeTier: .permanent))
+        let report = await cleaner.execute(plan, dryRun: false)
+        #expect(report.results.allSatisfy { !$0.outcome.isSuccess })
+        let forged = CleanPlan(items: plan.items, createdAt: plan.createdAt, duplicatesRemoved: 0)
+        let forgedReport = await cleaner.execute(forged, dryRun: false)
+        #expect(forgedReport.results.allSatisfy { !$0.outcome.isSuccess })
+        #expect(FileManager.default.fileExists(atPath: cache.path))
+    }
+}
+
+extension HardeningTests {
+    @Test func implausibleToolSizesCannotOverflowAggregateUI() {
+        #expect(DockerDF.parseSize("9000000000000000000B") == nil)
+    }
+
+    @Test func broadExtraAllowlistCannotAuthorizeSystemDeletion() throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        for root in ["/", "/System", "/Library", "/private"] {
+            let safety = PathSafety(home: home, extraAllowedRoots: [URL(fileURLWithPath: root)], fs: LocalFileSystem())
+            #expect(throws: PathSafetyError.self) { try safety.validate(path: "/System/Library/keep") }
+        }
+    }
+}
+
+private struct SwapAtRemovalFS: FileSystem {
+    let base: LocalFileSystem
+    let parent: URL
+    let saved: URL
+    let protected: URL
+    func exists(_ u: URL) -> Bool { base.exists(u) }
+    func isDirectory(_ u: URL) -> Bool { base.isDirectory(u) }
+    func isSymlink(_ u: URL) -> Bool { base.isSymlink(u) }
+    func modificationDate(_ u: URL) -> Date? { base.modificationDate(u) }
+    func listDirectory(_ u: URL) throws -> [FSEntry] { try base.listDirectory(u) }
+    func resolvingSymlinks(_ u: URL) -> URL { base.resolvingSymlinks(u) }
+    func allocatedSize(of u: URL) -> SizeResult { base.allocatedSize(of: u) }
+    func readAccess(_ u: URL) -> ReadAccess { base.readAccess(u) }
+    private func swap() throws {
+        try FileManager.default.moveItem(at: parent, to: saved)
+        try FileManager.default.createSymbolicLink(at: parent, withDestinationURL: protected)
+    }
+    func trashItem(at u: URL) throws -> URL? { try swap(); return try base.trashItem(at: u) }
+    func removeItem(at u: URL) throws { try swap(); try base.removeItem(at: u) }
+}
+
+extension HardeningTests {
+    @Test(arguments: [false, true]) func swapAfterFinalValidationCannotEscape(permanent: Bool) async throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        let child = try t.dir("home/.cache/tool/child")
+        try t.file("home/.cache/tool/child/cache", bytes: 100)
+        let keep = try t.file("home/Documents/child/keep", bytes: 100)
+        let base = LocalFileSystem(trashHandler: { _ in Issue.record("escaped into Trash handler"); return nil })
+        let fs = SwapAtRemovalFS(base: base, parent: t.path("home/.cache/tool"), saved: t.path("saved"), protected: t.path("home/Documents"))
+        let cleaner = Cleaner(fs: fs, runner: FakeProcessRunner(), safety: PathSafety(home: home, fs: fs), log: CleanLog(url: t.path("log")))
+        let target = CleanupTarget(id: "cache", name: "cache", category: .devtools, risk: .safe, explanation: "",
+                                   detection: .paths([child]), cleanAction: .deletePaths(.itself))
+        let plan = await cleaner.makePlan(targets: [target], scans: ["cache": TargetScan(id: "cache", bytes: 100, resolvedPaths: [child])], artifacts: [], selection: .init(targetIDs: ["cache"]), policy: .init(safeTier: permanent ? .permanent : .trash))
+        let result = await cleaner.execute(plan, dryRun: false)
+        #expect(result.results.allSatisfy { !$0.outcome.isSuccess })
+        #expect(try Data(contentsOf: keep).count == 100)
+    }
+}
+
+extension HardeningTests {
+    @Test func wideDirectoryAndUnreadableRootsFailClosed() async throws {
+        let t = try TempDir()
+        let wide = try t.dir("wide")
+        for i in 0...10_000 { try t.dir("wide/d\(i)") }
+        #expect(throws: (any Error).self) { try LocalFileSystem().listDirectory(wide) }
+        let found = await ProjectArtifactScanner(fs: LocalFileSystem(), home: t.path("home")).scan(.init(roots: [wide, t.path("missing")]))
+        #expect(found.isEmpty)
+    }
+
+    @Test func failedTrashRestoresItemWithoutTouchingRealTrash() throws {
+        let t = try TempDir()
+        let item = try t.file("cache/keep", bytes: 100)
+        let fs = LocalFileSystem(trashHandler: { _ in throw POSIXError(.EACCES) })
+        #expect(throws: (any Error).self) { try fs.trashItem(at: item) }
+        #expect(try Data(contentsOf: item).count == 100)
+    }
+}
+
+extension HardeningTests {
+    @Test func failedTrashRecoveryNeverOverwritesReplacement() throws {
+        let t = try TempDir()
+        let item = try t.file("cache/keep", bytes: 100)
+        let fs = LocalFileSystem(trashHandler: { _ in
+            try Data("replacement".utf8).write(to: item)
+            throw POSIXError(.EACCES)
+        })
+        do { _ = try fs.trashItem(at: item); Issue.record("expected failure") } catch {
+            #expect(error.localizedDescription.contains("Recover the staged item"))
+        }
+        #expect(try Data(contentsOf: item) == Data("replacement".utf8))
+        let staged = try FileManager.default.contentsOfDirectory(at: t.path("cache"), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("storagehub-trash-") }
+        #expect(staged.count == 1)
+        if let stage = staged.first { #expect(try Data(contentsOf: stage.appendingPathComponent("keep")).count == 100) }
     }
 }

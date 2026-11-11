@@ -175,3 +175,7 @@ Migrations are versioned and forward-only. Target IDs are foreign keys by conven
 - `CleanPlan` carries an internal one-use token issued by its `Cleaner`. Dry runs do not consume it. Cached scans provide estimates, never path authority.
 - `CleanLogStorage` is the injected audit-file boundary. Local storage locks across instances, rejects link aliases, and caps reads at 16 MiB.
 - `LocalProcessRunner` uses `posix_spawn` and an isolated process group, no shell or inherited environment, explicit installation directories and capped output. See ADR 025.
+- Cleaner accepts injected live registry/project-root providers. Before preview the app rebuilds targets and rescans selected IDs/artifacts; at execution Core verifies current registry membership and manifest/artifact shape.
+- `ProcessRunner.runCleanup` is a distinct capability from measurement `run`; LocalProcessRunner disables unconstrained cleanup and previews expose `cleanupUnavailableReason`.
+- `SafeRemoval` and `SafeSizing` are LocalFileSystem implementation details, using descriptor-relative no-follow traversal. Trash uses private durable staging (same-volume rename required).
+- `ScanCacheStorage` is injectable and enforces bounded reads and atomic 0600 writes. Cleaner persists pending log intents before mutation and reports `CleanReport.loggingError`; latest-per-UUID history preserves interrupted attempts.

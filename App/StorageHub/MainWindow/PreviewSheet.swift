@@ -14,6 +14,7 @@ struct PreviewSheet: View {
             }
         }
         .frame(width: 720, height: 560)
+        .onChange(of: model.plan?.id) { confirmedPermanent = false }
     }
 
     // MARK: Preview
@@ -80,7 +81,7 @@ struct PreviewSheet: View {
 
     private func primaryLabel(_ plan: CleanPlan) -> String {
         if model.settings.dryRun { return "Run dry run" }
-        return plan.usesPermanentDelete ? "Clean…" : "Move to Trash"
+        return "\(plan.usesPermanentDelete ? "Delete" : "Move to Trash") \(plan.runnableItems.count) items · \(ByteFormat.string(plan.estimatedBytes))"
     }
 
     // MARK: Progress
@@ -104,13 +105,19 @@ private struct PlanRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(item.name)
+                Text(DisplayText.escaped(item.name))
                 Spacer()
                 Text(ByteFormat.string(item.estimatedBytes)).monospacedDigit()
             }
-            Text(item.displayDescription)
-                .font(.caption.monospaced()).foregroundStyle(.secondary)
-                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            if case .removeContents(let root, _) = item.action, !item.previewedChildren.isEmpty {
+                Text(DisplayText.escaped(root.path)).font(.caption.monospaced()).textSelection(.enabled)
+                ForEach(item.previewedChildren, id: \.self) { child in
+                    Text(DisplayText.escaped(child.path)).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            } else {
+                Text(DisplayText.escaped(item.displayDescription))
+                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             HStack(spacing: 6) {
                 Text(item.method.label)
                     .font(.caption.weight(.medium))
@@ -121,10 +128,10 @@ private struct PlanRow: View {
                 }
             }
             if let refusal = item.refusal {
-                Label("Blocked: \(refusal)", systemImage: "hand.raised.fill").font(.caption).foregroundStyle(.red)
+                Label("Blocked: \(DisplayText.escaped(refusal))", systemImage: "hand.raised.fill").font(.caption).foregroundStyle(.red)
             }
             ForEach(item.warnings, id: \.self) {
-                Label($0, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                Label(DisplayText.escaped($0), systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
             }
         }
         .padding(.vertical, 2)
@@ -139,6 +146,9 @@ private struct ResultsView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
+                if let error = report.loggingError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                }
                 Text(report.dryRun ? "Dry run complete. Nothing was changed." : "Cleanup finished").font(.title2.bold())
                 if !report.dryRun {
                     Text("Reclaimed \(ByteFormat.string(report.reclaimedBytes))").font(.headline)
@@ -164,8 +174,8 @@ private struct ResultsView: View {
                 HStack(alignment: .top) {
                     Image(systemName: symbol(result.outcome)).foregroundStyle(color(result.outcome))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(result.name)
-                        Text(describe(result.outcome)).font(.caption).foregroundStyle(.secondary)
+                        Text(DisplayText.escaped(result.name))
+                        Text(DisplayText.escaped(describe(result.outcome))).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text(ByteFormat.string(report.dryRun ? result.bytesEstimated : result.bytesReclaimed)).monospacedDigit()

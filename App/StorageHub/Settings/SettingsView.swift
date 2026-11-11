@@ -27,7 +27,7 @@ struct SettingsView: View {
                 Toggle("Dry run (never change anything)", isOn: $settings.dryRun)
                 Toggle("Delete safe-tier caches permanently", isOn: $settings.safeTierPermanent)
                 Toggle("Delete review-tier items and project artifacts permanently", isOn: $settings.reviewTierPermanent)
-                Text("Default is Move to Trash. Permanent deletion asks for an extra confirmation in the preview.")
+                Text("Default is Move to Trash. Trash does not free disk space until emptied. Permanent deletion asks for an extra confirmation in every preview.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
