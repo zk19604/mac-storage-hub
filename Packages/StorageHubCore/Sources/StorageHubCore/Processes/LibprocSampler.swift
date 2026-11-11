@@ -13,18 +13,23 @@ public final class LibprocSampler: ProcessSampler, @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private let access: LibprocAccess?
     private let timebase: MachTimebase
     // Reused across samples so a steady-state tick allocates almost nothing.
     private var pidBuffer: [pid_t] = []
     private var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
     private var identities: [ProcessKey: Identity] = [:]
 
-    public init(timebase: MachTimebase = .current()) {
+    public init(timebase: MachTimebase = .current(), access: LibprocAccess? = nil) {
+        self.access = access
         self.timebase = timebase
     }
 
     public func sample() -> ProcessSample {
-        lock.withLock { takeSample() }
+        lock.withLock {
+            if access != nil { return ProcessSample(date: Date(), monotonicNanos: 0, processes: []) }
+            return takeSample()
+        }
     }
 
     private func takeSample() -> ProcessSample {

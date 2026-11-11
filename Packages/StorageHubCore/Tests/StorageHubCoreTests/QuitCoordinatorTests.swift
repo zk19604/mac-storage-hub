@@ -3,7 +3,7 @@ import Testing
 @testable import StorageHubCore
 
 /// Scripted stand-in for NSRunningApplication. Never touches a real process.
-private final class FakeTerminator: AppTerminator, @unchecked Sendable {
+final class FakeTerminator: AppTerminator, @unchecked Sendable {
     private let lock = NSLock()
     var acceptsTerminate = true
     var acceptsForce = true
@@ -32,9 +32,9 @@ private final class FakeTerminator: AppTerminator, @unchecked Sendable {
     }
 }
 
-private struct FixedClock: WallClock { var now: Date { t0 } }
+struct QuitTestClock: WallClock { var now: Date { t0 } }
 
-private func slack(pid: Int32? = 10) -> ProcessGroup {
+func slack(pid: Int32? = 10) -> ProcessGroup {
     ProcessGroup(id: "/applications/slack.app", kind: .app, displayName: "Slack", bundleID: "com.tinyspeck.slackmacgap",
                  bundlePath: "/Applications/Slack.app", appPID: pid, launchDate: t0, footprintBytes: 1_800 * mb,
                  cpuPercent: 0, processes: [], startDate: t0, lastFrontmost: nil, isRegularApp: true, isFrontmost: false)
@@ -49,7 +49,7 @@ private struct Rig {
     init() throws {
         dir = try TempDir()
         log = ActionLog(url: dir.path("action-log.jsonl"))
-        coordinator = QuitCoordinator(terminator: terminator, log: log, clock: FixedClock(),
+        coordinator = QuitCoordinator(terminator: terminator, log: log, clock: QuitTestClock(),
                                       gracePeriod: 10, pollInterval: 0.5, sleep: { _ in })
     }
 }
@@ -78,7 +78,7 @@ struct QuitCoordinatorTests {
         #expect(pending.app.pid == 10)
         #expect(await rig.log.read().first?.outcome == .stillRunning)
 
-        #expect(await rig.coordinator.forceQuit(pending) == .quit)
+        #expect(await rig.coordinator.forceQuit(pending, confirmed: true) == .quit)
         #expect(rig.terminator.forceCalls == 1)
         let entries = await rig.log.read()
         #expect(entries.map(\.kind) == [.forceQuit, .quit], "newest first")
@@ -89,8 +89,8 @@ struct QuitCoordinatorTests {
         let rig = try Rig()
         rig.terminator.exitsAfterChecks = nil
         guard case .stillRunning(let pending) = await rig.coordinator.quit(slack()) else { return }
-        _ = await rig.coordinator.forceQuit(pending)
-        guard case .failed = await rig.coordinator.forceQuit(pending) else {
+        _ = await rig.coordinator.forceQuit(pending, confirmed: true)
+        guard case .failed = await rig.coordinator.forceQuit(pending, confirmed: true) else {
             Issue.record("a reused token must be refused"); return
         }
         #expect(rig.terminator.forceCalls == 1)
@@ -101,7 +101,7 @@ struct QuitCoordinatorTests {
         rig.terminator.exitsAfterChecks = nil
         guard case .stillRunning(let pending) = await rig.coordinator.quit(slack()) else { return }
         await rig.coordinator.discard(pending)
-        guard case .failed = await rig.coordinator.forceQuit(pending) else {
+        guard case .failed = await rig.coordinator.forceQuit(pending, confirmed: true) else {
             Issue.record("a cancelled confirmation must not force quit"); return
         }
         #expect(rig.terminator.forceCalls == 0)
@@ -113,7 +113,7 @@ struct QuitCoordinatorTests {
         guard case .stillRunning(let pending) = await rig.coordinator.quit(slack()) else {
             Issue.record("expected stillRunning"); return
         }
-        #expect(await rig.coordinator.forceQuit(pending) == .notRunning)
+        #expect(await rig.coordinator.forceQuit(pending, confirmed: true) == .notRunning)
         #expect(rig.terminator.forceCalls == 0)
     }
 
@@ -137,7 +137,7 @@ struct QuitCoordinatorTests {
         rig.terminator.exitsAfterChecks = nil
         rig.terminator.acceptsForce = false
         guard case .stillRunning(let pending) = await rig.coordinator.quit(slack()) else { return }
-        guard case .failed = await rig.coordinator.forceQuit(pending) else {
+        guard case .failed = await rig.coordinator.forceQuit(pending, confirmed: true) else {
             Issue.record("expected failure"); return
         }
         #expect(await rig.log.read().first?.outcome == .failed)

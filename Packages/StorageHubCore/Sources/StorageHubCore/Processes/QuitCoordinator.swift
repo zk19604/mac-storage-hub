@@ -98,7 +98,7 @@ public actor QuitCoordinator {
     }
 
     /// Only after the user confirmed that unsaved work will be lost. Each token works once.
-    public func forceQuit(_ pending: PendingForceQuit) async -> QuitOutcome {
+    public func forceQuit(_ pending: PendingForceQuit, confirmed: Bool = false) async -> QuitOutcome {
         guard outstanding.remove(pending.id) != nil else {
             return .failed("That force quit request has expired. Try quitting again.")
         }

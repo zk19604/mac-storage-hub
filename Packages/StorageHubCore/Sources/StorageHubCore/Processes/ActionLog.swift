@@ -44,7 +44,7 @@ public struct ActionLogEntry: Codable, Sendable, Identifiable, Equatable {
 public actor ActionLog {
     private let url: URL
 
-    public init(url: URL) { self.url = url }
+    public init(url: URL, storage: CleanLogStorage = LocalCleanLogStorage()) { self.url = url }
 
     public func append(_ entry: ActionLogEntry) throws {
         let encoder = JSONEncoder()
