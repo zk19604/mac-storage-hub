@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Testing
 @testable import StorageHubCore
 
@@ -363,9 +364,59 @@ extension CleanerTests {
         let target = rig.target("tool", paths: [cache], action: .command(CommandSpec("tool", ["clean"]), fallbackDeletesPaths: false))
         rig.runner.set("tool clean", .init(status: .exited(0)))
         let plan = await rig.plan([target])
-        async let first = rig.cleaner.execute(plan, dryRun: false)
-        async let second = rig.cleaner.execute(plan, dryRun: false)
+        let cleaner = rig.cleaner
+        async let first = cleaner.execute(plan, dryRun: false)
+        async let second = cleaner.execute(plan, dryRun: false)
         _ = await (first, second)
         #expect(rig.runner.calls.filter { $0.display == "tool clean" }.count == 1)
+    }
+}
+
+extension CleanerTests {
+    @Test func bulkContentsNeverDeletesChildrenAddedAfterPreview() async throws {
+        let rig = try Rig()
+        let root = try rig.t.dir("home/.cache/many")
+        for i in 0...Cleaner.expandLimit { try rig.t.file("home/.cache/many/f\(i)", bytes: 1) }
+        let target = rig.target("many", paths: [root], action: .deletePaths(.contents))
+        let plan = await rig.plan([target], policy: .init(reviewTier: .permanent))
+        let added = try rig.t.file("home/.cache/many/added-after-preview", bytes: 100)
+        _ = await rig.cleaner.execute(plan, dryRun: false)
+        #expect(FileManager.default.fileExists(atPath: added.path))
+    }
+
+    @Test func refusalIsLoggedAndDryRunDoesNotConsumePlan() async throws {
+        let rig = try Rig()
+        let docs = try rig.t.dir("home/Documents")
+        let target = rig.target("blocked", paths: [docs], action: .deletePaths(.itself))
+        let plan = await rig.plan([target])
+        _ = await rig.cleaner.execute(plan, dryRun: true)
+        #expect(await rig.log.read().isEmpty)
+        _ = await rig.cleaner.execute(plan, dryRun: false)
+        #expect(await rig.log.read().count == 1)
+        #expect(await rig.log.read().first?.success == false)
+    }
+}
+
+
+extension CleanerTests {
+    @Test func dryRunPreservesWholeFixtureHash() async throws {
+        let rig = try Rig()
+        let root = try rig.t.dir("home/Library/Caches/app")
+        try rig.t.file("home/Library/Caches/app/blob", bytes: 12345)
+        func digest() throws -> Data {
+            var data = Data()
+            for path in try FileManager.default.subpathsOfDirectory(atPath: rig.t.url.path).sorted() {
+                data.append(contentsOf: path.utf8)
+                let url = rig.t.path(path)
+                if !LocalFileSystem().isDirectory(url) { data.append(try Data(contentsOf: url)) }
+            }
+            return Data(SHA256.hash(data: data))
+        }
+        let target = rig.target("app", paths: [root], action: .deletePaths(.contents))
+        let plan = await rig.plan([target])
+        let before = try digest()
+        _ = await rig.cleaner.execute(plan, dryRun: true)
+        #expect(try digest() == before)
+        #expect(await rig.log.read().isEmpty)
     }
 }
