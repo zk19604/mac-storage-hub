@@ -97,6 +97,7 @@ public actor ProcessMonitor {
         public var continuityGap: TimeInterval = 600
         public var topGroupCount = 10
         public var maximumTrackedGroups = 512
+        public var runawayCPUPercent: Double = 80
 
         public init() {}
     }
@@ -107,6 +108,8 @@ public actor ProcessMonitor {
         var firstSeen: Date
         var lastSeen: Date
         var backgroundSince: Date?
+        var highCPUSince: Date?
+        var instance: ProcessKey?
         var displayName: String
         var bundleID: String?
     }
@@ -138,6 +141,7 @@ public actor ProcessMonitor {
         bounded.topGroupCount = min(100, max(0, configuration.topGroupCount))
         bounded.recentWindow = configuration.recentWindow.isFinite ? max(1, configuration.recentWindow) : 300
         bounded.continuityGap = configuration.continuityGap.isFinite ? max(1, configuration.continuityGap) : 600
+        bounded.runawayCPUPercent = configuration.runawayCPUPercent.isFinite ? max(0, min(1_000_000, configuration.runawayCPUPercent)) : 80
         config = bounded
         used = RollingWindow(duration: configuration.window, bucketWidth: configuration.bucketWidth)
         app = used
@@ -218,13 +222,21 @@ public actor ProcessMonitor {
     }
 
     private func update(_ group: ProcessGroup, at date: Date) -> GroupStats {
-        var track = tracks[group.id].flatMap { date.timeIntervalSince($0.lastSeen) <= config.continuityGap ? $0 : nil }
+        let instance = group.processes.first(where: { $0.pid == group.appPID })?.key
+        var track = tracks[group.id].flatMap {
+            let gap = date.timeIntervalSince($0.lastSeen)
+            return gap >= 0 && gap <= config.continuityGap && $0.instance == instance ? $0 : nil
+        }
             ?? Track(footprint: RollingWindow(duration: config.window, bucketWidth: config.bucketWidth),
                      cpu: RollingWindow(duration: config.window, bucketWidth: config.bucketWidth),
-                     firstSeen: date, lastSeen: date, backgroundSince: nil,
+                     firstSeen: date, lastSeen: date, backgroundSince: nil, highCPUSince: nil, instance: instance,
                      displayName: group.displayName, bundleID: group.bundleID)
         track.footprint.add(Double(group.footprintBytes), at: date)
-        track.cpu.add(group.cpuPercent, at: date)
+        // A first/zero-elapsed sample has no measured CPU interval.
+        if date > track.lastSeen { track.cpu.add(group.cpuPercent, at: date) }
+        if !group.isFrontmost && group.cpuPercent > config.runawayCPUPercent {
+            track.highCPUSince = track.highCPUSince ?? track.lastSeen
+        } else { track.highCPUSince = nil }
         track.lastSeen = date
         track.displayName = group.displayName
         track.bundleID = group.bundleID ?? track.bundleID
@@ -236,7 +248,8 @@ public actor ProcessMonitor {
             peakFootprintBytes: ProcessNumbers.bytes(track.footprint.peak),
             recentCPUPercent: track.cpu.average(since: date.addingTimeInterval(-config.recentWindow)),
             observedSeconds: date.timeIntervalSince(track.firstSeen),
-            backgroundSeconds: track.backgroundSince.map { date.timeIntervalSince($0) } ?? 0)
+            backgroundSeconds: track.backgroundSince.map { max(0, date.timeIntervalSince($0)) } ?? 0,
+            sustainedHighCPUSeconds: track.highCPUSince.map { max(0, date.timeIntervalSince($0)) } ?? 0)
     }
 
     private func trimTracks(now: Date) {

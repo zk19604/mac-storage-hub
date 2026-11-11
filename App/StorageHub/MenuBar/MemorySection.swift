@@ -21,7 +21,7 @@ struct MemorySection: View {
                     .font(.callout.monospacedDigit())
                 ForEach(memory.topApps) { group in
                     HStack(spacing: 8) {
-                        Text(group.displayName).lineLimit(1).truncationMode(.tail)
+                        Text(verbatim: DisplayText.escaped(group.displayName)).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 4)
                         Text(MemoryFormat.bytes(group.footprintBytes))
                             .font(.callout.monospaced())

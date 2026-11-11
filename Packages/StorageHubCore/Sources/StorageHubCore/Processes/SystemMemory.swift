@@ -148,20 +148,40 @@ public final class HostSystemMemory: SystemMemoryReader, @unchecked Sendable {
     }
 }
 
-/// Pushes pressure transitions as they happen, so the UI reacts without polling faster.
+
+/// Event-source boundary so lifetime and transitions are tested without a real dispatch source.
+public protocol MemoryPressureEvents: AnyObject, Sendable {
+    var pressure: MemoryPressure { get }
+    func setHandler(_ handler: @escaping @Sendable () -> Void)
+    func activate()
+    func cancel()
+}
+
+/// Pushes pressure transitions without increasing polling frequency.
 public final class MemoryPressureObserver: @unchecked Sendable {
-    private let source: DispatchSourceMemoryPressure
-
-    public init(queue: DispatchQueue = .global(qos: .utility), onChange: @escaping @Sendable (MemoryPressure) -> Void) {
-        source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
-        source.setEventHandler { [weak self] in
+    private let events: MemoryPressureEvents
+    public init(queue: DispatchQueue = .global(qos: .utility), events: MemoryPressureEvents? = nil,
+                onChange: @escaping @Sendable (MemoryPressure) -> Void) {
+        self.events = events ?? DispatchMemoryPressureEvents(queue: queue)
+        self.events.setHandler { [weak self] in
             guard let self else { return }
-            let event = self.source.data
-            let level: MemoryPressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
-            onChange(level)
+            onChange(self.events.pressure)
         }
-        source.activate()
+        self.events.activate()
     }
+    deinit { events.cancel() }
+}
 
-    deinit { source.cancel() }
+private final class DispatchMemoryPressureEvents: MemoryPressureEvents, @unchecked Sendable {
+    private let source: DispatchSourceMemoryPressure
+    init(queue: DispatchQueue) {
+        source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
+    }
+    var pressure: MemoryPressure {
+        let flags = source.data
+        return flags.contains(.critical) ? .critical : flags.contains(.warning) ? .warning : .normal
+    }
+    func setHandler(_ handler: @escaping @Sendable () -> Void) { source.setEventHandler(handler: handler) }
+    func activate() { source.activate() }
+    func cancel() { source.cancel() }
 }

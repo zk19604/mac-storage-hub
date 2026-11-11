@@ -177,7 +177,7 @@ struct AppsMemoryView: View {
             ForEach(memory.suggestions.prefix(5)) { suggestion in
                 HStack {
                     Text(suggestion.isRunaway ? "··· " : "· ").foregroundStyle(.secondary)
-                        + Text(suggestion.reason)
+                        + Text(verbatim: DisplayText.escaped(suggestion.reason))
                     Spacer()
                     if let group = memory.group(suggestion.groupID) {
                         QuitControl(memory: memory, group: group) { forceQuitTarget = $0 }
@@ -207,7 +207,7 @@ struct AppsMemoryView: View {
                             .fontWeight(.thin)
                             .frame(width: 16)
                     }
-                    Text(row.name).lineLimit(1)
+                    Text(verbatim: row.name).lineLimit(1)
                     if row.kind != .process, row.processCount > 1 {
                         Text("\(row.processCount)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -268,10 +268,10 @@ struct AppsMemoryView: View {
     @ViewBuilder
     private func contextMenu(for row: AppRow, memory: MemoryModel) -> some View {
         if row.kind == .group, let groupID = row.groupID, let group = memory.group(groupID) {
-            Button("Quit \(group.displayName)") { memory.quit(groupID) }
+            Button("Quit \(DisplayText.escaped(group.displayName))") { memory.quit(groupID) }
                 .disabled(!memory.canQuit(group) || memory.quitStates[groupID] != nil)
             if group.isRegularApp {
-                Button("Never Suggest Quitting \(group.displayName)") { memory.neverSuggest(group) }
+                Button("Never Suggest Quitting \(DisplayText.escaped(group.displayName))") { memory.neverSuggest(group) }
             }
             Divider()
         }
@@ -295,7 +295,7 @@ struct AppsMemoryView: View {
         func processRows(_ group: ProcessGroup) -> [AppRow]? {
             guard group.processCount > 1 else { return nil }
             return group.processes.map { p in
-                AppRow(id: "pid:\(p.key.pid):\(p.key.startTime)", kind: .process, groupID: group.id, name: p.name,
+                AppRow(id: "pid:\(p.key.pid):\(p.key.startTime)", kind: .process, groupID: group.id, name: DisplayText.escaped(p.name),
                        bundlePath: nil, revealPath: p.path, footprint: p.footprintBytes, cpu: p.cpuPercent,
                        uptime: now.timeIntervalSince(p.startDate), lastUsed: .infinity, processCount: 1, badge: nil)
             }
@@ -306,7 +306,7 @@ struct AppsMemoryView: View {
             let lastUsed: TimeInterval = group.isFrontmost ? -1
                 : group.lastFrontmost.map { now.timeIntervalSince($0) } ?? .infinity
             return AppRow(
-                id: group.id, kind: .group, groupID: group.id, name: group.displayName, bundlePath: group.bundlePath,
+                id: group.id, kind: .group, groupID: group.id, name: DisplayText.escaped(group.displayName), bundlePath: group.bundlePath,
                 revealPath: group.bundlePath ?? group.processes.first?.path, footprint: group.footprintBytes,
                 cpu: group.cpuPercent, uptime: now.timeIntervalSince(group.launchDate ?? group.startDate),
                 lastUsed: lastUsed, processCount: group.processCount,
@@ -319,7 +319,10 @@ struct AppsMemoryView: View {
         guard !background.isEmpty else { return apps }
         let section = AppRow(
             id: "section:background", kind: .section, groupID: nil, name: "System & background", bundlePath: nil,
-            revealPath: nil, footprint: background.reduce(0) { $0 + $1.footprint }, cpu: background.reduce(0) { $0 + $1.cpu },
+            revealPath: nil, footprint: background.reduce(0) { total, row in
+                let (sum, overflow) = total.addingReportingOverflow(row.footprint)
+                return overflow ? UInt64.max : sum
+            }, cpu: background.reduce(0) { $0 + $1.cpu },
             uptime: 0, lastUsed: .infinity, processCount: background.reduce(0) { $0 + $1.processCount }, badge: nil,
             children: background)
         return apps + [section]
@@ -363,8 +366,8 @@ struct AppsMemoryView: View {
             if let snapshot = memory.snapshot {
                 Text("\(snapshot.processCount) processes")
                 if snapshot.inaccessibleCount > 0 {
-                    Text("\(snapshot.inaccessibleCount) owned by other users not shown")
-                        .help("macOS doesn't let a user-level app read memory for root and system processes. "
+                    Text("\(snapshot.inaccessibleCount) could not be inspected")
+                        .help("Processes may be unavailable due to permissions, exiting during a sample, or invalid metadata. "
                               + "They are included in the totals above.")
                 }
             }

@@ -23,7 +23,7 @@ struct TimebaseTests {
 struct ProcessMonitorTests {
     private func monitor(_ samples: [ProcessSample], activity: AppActivityProvider = FakeActivity(),
                          memory: SystemMemoryReader = FakeMemory()) -> ProcessMonitor {
-        ProcessMonitor(sampler: FakeSampler(samples), memory: memory, activity: activity)
+        ProcessMonitor(sampler: FakeSampler(samples), memory: memory, activity: activity, clock: FakeProcessTime())
     }
 
     @Test func cpuPercentIsCPUDeltaOverWallDelta() async {

@@ -6,10 +6,10 @@ import Foundation
 public struct RollingWindow: Sendable, Equatable {
     public struct Bucket: Sendable, Equatable {
         public let start: Date
-        public var sum: Double
+        public var mean: Double
+        public var sum: Double { mean * Double(count) }
         public var count: Int
         public var peak: Double
-        public var mean: Double { sum }
     }
 
     public let duration: TimeInterval
@@ -29,11 +29,11 @@ public struct RollingWindow: Sendable, Equatable {
         let start = Date(timeIntervalSince1970: (date.timeIntervalSince1970 / bucketWidth).rounded(.down) * bucketWidth)
         if let last = buckets.last, last.start == start {
             let count = min(last.count, 1_000_000)
-            buckets[buckets.count - 1].sum = last.mean + (value - last.mean) / Double(count + 1)
+            buckets[buckets.count - 1].mean = last.mean + (value - last.mean) / Double(count + 1)
             buckets[buckets.count - 1].count = count + 1
             buckets[buckets.count - 1].peak = max(last.peak, value)
         } else if buckets.last.map({ start > $0.start }) ?? true {
-            buckets.append(Bucket(start: start, sum: value, count: 1, peak: value))
+            buckets.append(Bucket(start: start, mean: value, count: 1, peak: value))
         }
         // Samples older than the newest bucket (clock went backwards) are dropped rather than reordered.
         trim(now: date)

@@ -131,7 +131,7 @@ Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. 
 - Header: used/total as the screen's large numeral, pressure mark, swap used, stacked bar of apps / wired / compressed / cached files / free (tones of one neutral, named in a legend), and a one-hour line chart (used memory, dashed rule at total, avg/peak labelled in text).
 - "Suggested to quit" outlined box: dot marks (`·` memory, `···` runaway CPU), the reason sentence, **Quit**. Footnote that it is a heuristic.
 - Table: monochrome icon, name (with process count), memory, CPU, uptime ("6d 4h"), last used ("2h ago", "now"), outlined badge ("could quit", "high CPU"). Sortable columns, toolbar search. App rows expand to helper processes; a "System & background" row holds non-app processes grouped by executable. Context menu: Quit, Never suggest quitting, Reveal in Finder.
-- Footer: process count, how many processes belong to other users and can't be read, StorageHub's own memory and 5-minute CPU, current sampling interval.
+- Footer: process count, how many processes could not be inspected (permissions, exits or malformed metadata), StorageHub's own memory and 5-minute CPU, current sampling interval.
 - Force quit confirmation: "Force quit Slack?" / "…didn't quit within 10 seconds. It may be waiting for you to save. Force quitting closes it immediately and any unsaved work will be lost." Buttons **Cancel** (default) and **Force Quit Slack**.
 
 ### Apps tab (later, when the popover gets tabs)
@@ -203,3 +203,7 @@ Notification permission is asked later, when first relevant. Step progress is sh
 
 ## Phase 1.5 safety presentation
 Safe-tier permanent deletion remains an explicit Settings toggle, off by default. Settings explains that Trash frees no space until emptied. Every new plan resets the permanent-delete acknowledgement; the destructive button names the count and estimated size. Bulk-content previews list the exact children authorized for removal. Tool-backed cleanup is visibly blocked until its adapter can constrain deletion to the preview. Audit-log failures are shown in results. Local names, paths and errors display control/bidi scalars as visible escapes; filesystem identities retain their original bytes.
+
+
+### Phase 2 input and lifecycle safeguards
+App/process names, suggestions, confirmation titles and never-suggest labels render as bounded plain text through `DisplayText`. Control and bidi scalars appear as visible escapes. The underlying bundle paths and process keys are unchanged. Unknown last-use information stays blank and never authorizes a suggestion; activity predating the current launch is also insufficient. High CPU badges require a continuous measured interval, not a high rolling average alone. A background collection preference is an explicit sampling subscriber; with it off and both surfaces hidden, the Core scheduler has no timer. Quit identity failures disable the action until fresh data is available; audit failures are shown as errors, never hidden.

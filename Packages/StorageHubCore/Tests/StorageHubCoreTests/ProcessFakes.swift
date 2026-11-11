@@ -62,3 +62,8 @@ func entry(_ pid: Int32, path: String?, name: String? = nil, footprint: UInt64 =
 func sample(at seconds: TimeInterval, _ processes: [RawProcess]) -> ProcessSample {
     ProcessSample(date: t0.addingTimeInterval(seconds), monotonicNanos: UInt64(seconds * 1e9), processes: processes)
 }
+
+struct FakeProcessTime: ProcessTimeSource {
+    var date: Date { t0 }
+    var monotonicNanos: UInt64 { 0 }
+}

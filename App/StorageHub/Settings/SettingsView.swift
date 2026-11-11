@@ -1,4 +1,5 @@
 import AppKit
+import StorageHubCore
 import SwiftUI
 
 struct SettingsView: View {
@@ -63,7 +64,7 @@ struct SettingsView: View {
                 LabeledContent("Never suggest") {
                     Menu("Add app") {
                         ForEach(neverSuggestCandidates, id: \.key) { candidate in
-                            Button(candidate.name) { settings.neverSuggest.append(candidate.key) }
+                            Button(DisplayText.escaped(candidate.name)) { settings.neverSuggest.append(candidate.key) }
                         }
                     }
                     .fixedSize()
@@ -71,11 +72,11 @@ struct SettingsView: View {
                 }
                 ForEach(settings.neverSuggest, id: \.self) { key in
                     HStack {
-                        Text(name(forNeverSuggest: key)).lineLimit(1)
+                        Text(verbatim: DisplayText.escaped(name(forNeverSuggest: key))).lineLimit(1)
                         Spacer()
                         Button { settings.neverSuggest.removeAll { $0 == key } } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel("Remove \(name(forNeverSuggest: key))")
+                            .accessibilityLabel("Remove \(DisplayText.escaped(name(forNeverSuggest: key)))")
                     }
                 }
                 Text("Suggestions are a heuristic. StorageHub never quits anything on its own.")

@@ -52,5 +52,8 @@ The bundle id is the single `APP_BUNDLE_ID` setting in `project.yml`. `xcodebuil
 
 ## Permissions
 Everything runs at user level; no sandbox, no admin prompts.
-The Apps monitor needs no permission. macOS doesn't let a user-level app read the memory of root and other users' processes, so those are counted but not listed (they are in the system totals).
+The Apps monitor needs no permission. macOS doesn't let a user-level app read the memory of root and other users' processes, so uninspectable and vanished processes are skipped and counted; system totals remain independent.
 **Full Disk Access is optional.** Without it the app works, but protected locations (the Trash, iOS backups, some app caches) show "Needs Full Disk Access". Grant it in System Settings > Privacy & Security > Full Disk Access. The onboarding screen links there and detects whether it has been granted.
+
+
+Phase 2 verification and remaining manual acceptance checks are recorded in [the security audit](docs/audits/phase2.md). Unit tests use fake process, activity, time and scheduling boundaries; live kernel assertions are an explicit diagnostic: `swift run --package-path scripts/ProcessDiagnostics`. No suggestion or history record can execute a quit. Unknown last-use data produces no suggestion.

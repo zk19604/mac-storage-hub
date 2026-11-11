@@ -49,6 +49,10 @@ public actor ActionLog {
     public init(url: URL, storage: CleanLogStorage = LocalCleanLogStorage()) { self.url = url; self.storage = storage }
 
     public func append(_ entry: ActionLogEntry) throws {
+        guard entry.name.utf8.count <= 8192, (entry.bundleID?.utf8.count ?? 0) <= 255,
+              (entry.detail?.utf8.count ?? 0) <= 8192, entry.timestamp.timeIntervalSince1970.isFinite else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

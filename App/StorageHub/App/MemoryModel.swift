@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Observation
-import OSLog
 import StorageHubCore
 
 enum QuitState: Equatable {
@@ -29,17 +28,21 @@ final class MemoryModel {
     private(set) var quitStates: [String: QuitState] = [:]
 
     @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored private let power: PowerStateProvider
+    @ObservationIgnored private let clock: WallClock
     @ObservationIgnored private let activity: AppActivityMonitor
     @ObservationIgnored private let monitor: ProcessMonitor
     @ObservationIgnored private let coordinator: QuitCoordinator
     @ObservationIgnored private var pressureObserver: MemoryPressureObserver?
     @ObservationIgnored private var visible: Set<MonitorSurface> = []
-    @ObservationIgnored private var loopTask: Task<Void, Never>?
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "StorageHub", category: "memory")
+    @ObservationIgnored private var loop: SamplingLoop?
+    @ObservationIgnored private var revision: UInt64 = 0
+    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     @ObservationIgnored let selfBundleID = Bundle.main.bundleIdentifier
 
-    init(settings: AppSettings, paths: AppPaths) {
+    init(settings: AppSettings, paths: AppPaths, power: PowerStateProvider = PowerSource(), clock: WallClock = SystemWallClock()) {
+        self.power = power
+        self.clock = clock
         self.settings = settings
         let activity = AppActivityMonitor()
         self.activity = activity
@@ -53,8 +56,11 @@ final class MemoryModel {
             forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reschedule() }
         })
+        loop = SamplingLoop { [weak self] in await self?.tick() }
         reschedule()
     }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     // MARK: - Derived
 
@@ -62,7 +68,10 @@ final class MemoryModel {
 
     var topApps: [ProcessGroup] { Array((snapshot?.appGroups ?? []).prefix(3)) }
 
-    var suggestedBytes: UInt64 { suggestions.reduce(0) { $0 + $1.reclaimableBytes } }
+    var suggestedBytes: UInt64 { suggestions.reduce(0) { total, item in
+        let (sum, overflow) = total.addingReportingOverflow(item.reclaimableBytes)
+        return overflow ? UInt64.max : sum
+    } }
 
     func suggestion(for groupID: String) -> QuitSuggestion? { suggestions.first { $0.groupID == groupID } }
 
@@ -78,8 +87,8 @@ final class MemoryModel {
 
     /// Quit is offered for any app the window server knows, except ourselves and session-critical apps.
     func canQuit(_ group: ProcessGroup) -> Bool {
-        guard group.appPID != nil else { return false }
-        let context = QuitContext(now: Date(), selfBundleID: selfBundleID)
+        guard QuitCoordinator.identity(for: group) != nil else { return false }
+        let context = QuitContext(now: clock.now, selfBundleID: selfBundleID)
         switch QuitAdvisor.ineligibility(group, context: context, config: settings.quitAdvisorConfig) {
         case .isSelf, .protected: return false
         default: return true
@@ -105,31 +114,14 @@ final class MemoryModel {
     func reschedule() {
         let policy = settings.samplingPolicy
         let newMode = policy.mode(for: PowerConditions(
-            uiVisible: uiVisible, lowPowerMode: PowerSource.isLowPowerMode, onBattery: PowerSource.isOnBattery))
-        let sampleNow = newMode == .active && mode != .active || snapshot == nil
+            uiVisible: uiVisible, lowPowerMode: power.isLowPowerMode, onBattery: power.isOnBattery))
         mode = newMode
-        logger.debug("sampling mode \(newMode.rawValue, privacy: .public)")
-        loopTask?.cancel()
-        loopTask = Task { [weak self] in
-            await self?.runLoop(policy: policy, sampleFirst: sampleNow)
-        }
-    }
-
-    private func runLoop(policy: SamplingPolicy, sampleFirst: Bool) async {
-        if sampleFirst { await tick() }
-        while !Task.isCancelled, let interval = policy.interval(for: mode) {
-            do {
-                try await Task.sleep(for: .seconds(interval), tolerance: .seconds(policy.tolerance(for: mode)))
-            } catch { return }
-            // Power state can change without a notification (unplugging), so re-check each pass.
-            let current = policy.mode(for: PowerConditions(
-                uiVisible: uiVisible, lowPowerMode: PowerSource.isLowPowerMode, onBattery: PowerSource.isOnBattery))
-            if current != mode {
-                reschedule()
-                return
-            }
-            await tick()
-        }
+        revision &+= 1
+        let revision = revision
+        // Background collection explicitly subscribes; disabling it leaves only visible UI observers.
+        let observers = (uiVisible ? 1 : 0) + (settings.monitorInBackground ? 1 : 0)
+        let loop = self.loop
+        Task { await loop?.configure(observers: observers, mode: newMode, policy: policy, revision: revision) }
     }
 
     func refreshNow() {
@@ -138,7 +130,14 @@ final class MemoryModel {
 
     private func tick() async {
         let next = await monitor.sample()
+        guard !Task.isCancelled else { return }
+        let policy = settings.samplingPolicy
+        let currentMode = policy.mode(for: PowerConditions(
+            uiVisible: uiVisible, lowPowerMode: power.isLowPowerMode, onBattery: power.isOnBattery))
+        if currentMode != mode { reschedule() }
         snapshot = next
+        let livePaths = Set(next.groups.compactMap(\.bundlePath))
+        icons = icons.filter { livePaths.contains($0.key) }
         if let level = next.memory?.pressure { pressure = level }
         // The chart and averages only matter while someone is looking.
         if uiVisible || stats.timeline.isEmpty { stats = await monitor.stats() }
@@ -162,7 +161,7 @@ final class MemoryModel {
     // MARK: - Quit
 
     func quit(_ groupID: String) {
-        guard let group = group(groupID), quitStates[groupID] != .quitting else { return }
+        guard let group = group(groupID), canQuit(group), quitStates[groupID] != .quitting else { return }
         quitStates[groupID] = .quitting
         Task {
             handle(await coordinator.quit(group), for: groupID)
@@ -214,6 +213,7 @@ final class MemoryModel {
     func icon(forBundle path: String) -> NSImage {
         if let cached = icons[path] { return cached }
         let image = NSWorkspace.shared.icon(forFile: path)
+        if icons.count >= 128 { icons.removeAll() }
         icons[path] = image
         return image
     }

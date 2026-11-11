@@ -10,33 +10,31 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
         static let trackingSince = "appTrackingSince"
     }
 
-    /// Last-used times older than this are forgotten so the stored list can't grow without bound.
-    private static let retention: TimeInterval = 30 * 86_400
-
     let trackingSince: Date
     private let lock = NSLock()
     private let defaults: UserDefaults
     private let processAccess: LibprocAccess
+    private let clock: WallClock
     private var apps: [AppActivity] = []
     /// Keyed by bundle id. Updated when an app stops being frontmost: that is when it was last used.
-    private var lastUsed: [String: Date]
-    private var frontmostKey: String?
+    private var history: ActivityHistory
     private var observers: [NSObjectProtocol] = []
 
     @MainActor
-    init(defaults: UserDefaults = .standard, processAccess: LibprocAccess = DarwinLibprocAccess()) {
+    init(defaults: UserDefaults = .standard, processAccess: LibprocAccess = DarwinLibprocAccess(), clock: WallClock = SystemWallClock()) {
+        self.clock = clock
         self.processAccess = processAccess
         self.defaults = defaults
-        let now = Date()
-        if let saved = defaults.object(forKey: Key.trackingSince) as? Date {
+        let now = clock.now
+        if let saved = defaults.object(forKey: Key.trackingSince) as? Date, saved.timeIntervalSince1970.isFinite, saved <= now {
             trackingSince = saved
         } else {
             trackingSince = now
             defaults.set(now, forKey: Key.trackingSince)
         }
         let stored = defaults.dictionary(forKey: Key.lastUsed) as? [String: Date] ?? [:]
-        lastUsed = stored.filter { now.timeIntervalSince($0.value) < Self.retention }
-        frontmostKey = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        history = ActivityHistory(saved: stored, now: now)
+        history.activate(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, at: now)
         refresh()
 
         let center = NSWorkspace.shared.notificationCenter
@@ -65,20 +63,16 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
 
     @MainActor
     private func activated(_ bundleID: String?) {
-        let now = Date()
-        lock.withLock {
-            if let previous = frontmostKey { lastUsed[previous] = now }
-            if let bundleID { lastUsed[bundleID] = now }
-            frontmostKey = bundleID
-        }
-        defaults.set(lock.withLock { lastUsed }, forKey: Key.lastUsed)
+        let now = clock.now
+        lock.withLock { history.activate(bundleID, at: now) }
+        defaults.set(lock.withLock { history.lastUsed }, forKey: Key.lastUsed)
         refresh()
     }
 
     @MainActor
     func refresh() {
         let running = NSWorkspace.shared.runningApplications
-        let used = lock.withLock { lastUsed }
+        let used = lock.withLock { history.lastUsed }
         let snapshot = running.filter { !$0.isTerminated }.map { app in
             AppActivity(
                 pid: app.processIdentifier, bundleID: app.bundleIdentifier,
@@ -101,7 +95,12 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
     // MARK: - AppTerminator
 
     func requestTerminate(_ app: AppIdentity) async -> Bool {
-        await MainActor.run { self.matching(app)?.terminate() ?? false }
+        await MainActor.run {
+            guard let running = self.matching(app) else { return false }
+            // A refusal still means an attempt occurred; poll before offering escalation.
+            _ = running.terminate()
+            return true
+        }
     }
 
     func forceTerminate(_ app: AppIdentity) async -> Bool {
@@ -115,13 +114,11 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
     /// The running app only if it is still the same instance: same pid, bundle id and launch date.
     @MainActor
     private func matching(_ identity: AppIdentity) -> NSRunningApplication? {
-        guard let key = identity.processKey, key.pid == identity.pid,
-              let expectedID = identity.bundleID, let expectedLaunch = identity.launchDate,
-              let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated,
-              app.bundleIdentifier == expectedID, app.launchDate == expectedLaunch,
-              let path = app.bundleURL?.path, let expectedPath = identity.bundlePath,
-              path.precomposedStringWithCanonicalMapping == expectedPath.precomposedStringWithCanonicalMapping,
-              processAccess.usage(identity.pid)?.startTime == key.startTime else { return nil }
-        return app
+        guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated,
+              let usage = processAccess.usage(identity.pid) else { return nil }
+        let observed = AppIdentity(pid: app.processIdentifier, bundleID: app.bundleIdentifier,
+            launchDate: app.launchDate, name: app.localizedName ?? "", processKey: ProcessKey(pid: identity.pid, startTime: usage.startTime),
+            bundlePath: app.bundleURL?.path)
+        return identity.matches(observed) ? app : nil
     }
 }

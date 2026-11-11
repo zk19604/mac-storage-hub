@@ -85,7 +85,7 @@ struct Phase2GapTests {
     }
 
     @Test func samplerSkipsDisappearedAndDeniedPIDsAndCountsThem() {
-        let sampled = LibprocSampler(timebase: .init(numer: 125, denom: 3), access: FakeLibproc()).sample()
+        let sampled = LibprocSampler(timebase: .init(numer: 125, denom: 3), access: FakeLibproc(), clock: FakeProcessTime()).sample()
         #expect(sampled.processes.count == 1)
         #expect(sampled.inaccessibleCount == 2)
         #expect(sampled.processes.first?.cpuTimeNanos == 250)
@@ -97,7 +97,7 @@ struct Phase2GapTests {
             let access = FakeLibproc()
             access.listed = [1]
             access.identities[1] = .init(startDate: t0, pathBytes: bytes)
-            let result = LibprocSampler(access: access).sample()
+            let result = LibprocSampler(timebase: .init(numer: 1, denom: 1),access: access, clock: FakeProcessTime()).sample()
             #expect(result.processes.isEmpty)
             #expect(result.inaccessibleCount == 1)
         }
@@ -106,7 +106,7 @@ struct Phase2GapTests {
     @Test func forceQuitNeedsExplicitConfirmationAndKeepsTokenOnRefusal() async throws {
         let t = try TempDir()
         let terminator = FakeTerminator()
-        let coordinator = QuitCoordinator(terminator: terminator, log: ActionLog(url: t.path("log")),
+        let coordinator = QuitCoordinator(terminator: terminator, log: ActionLog(url: t.path("log")), clock: QuitTestClock(),
                                           gracePeriod: 0, sleep: { _ in })
         guard case .stillRunning(let token) = await coordinator.quit(slack()) else {
             Issue.record("expected timeout token"); return
@@ -122,7 +122,7 @@ struct Phase2GapTests {
         let t = try TempDir()
         let terminator = FakeTerminator()
         let coordinator = QuitCoordinator(terminator: terminator,
-                                          log: ActionLog(url: t.path("log"), storage: RefusingActionStorage()),
+                                          log: ActionLog(url: t.path("log"), storage: RefusingActionStorage()), clock: QuitTestClock(),
                                           gracePeriod: 0, sleep: { _ in })
         guard case .failed = await coordinator.quit(slack()) else {
             Issue.record("quit accepted despite failed durable intent"); return
@@ -133,7 +133,7 @@ struct Phase2GapTests {
     @Test func zeroElapsedDoesNotProduceCPU() async {
         let monitor = ProcessMonitor(sampler: FakeSampler([
             sample(at: 1, [proc(1, path: "/bin/a", cpuNanos: 1)]),
-            sample(at: 1, [proc(1, path: "/bin/a", cpuNanos: 1000)])]), memory: FakeMemory(), activity: FakeActivity())
+            sample(at: 1, [proc(1, path: "/bin/a", cpuNanos: 1000)])]), memory: FakeMemory(), activity: FakeActivity(), clock: FakeProcessTime())
         await monitor.sample()
         #expect(await monitor.sample().groups.first?.cpuPercent == 0)
     }

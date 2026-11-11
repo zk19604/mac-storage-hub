@@ -117,14 +117,14 @@ struct QuitControl: View {
                 }
             case .stillRunning:
                 Button("Force Quit…") { onForceQuit(group) }
-                    .help("\(group.displayName) is still running, maybe waiting on a save dialog.")
+                    .help("\(DisplayText.escaped(group.displayName)) is still running, maybe waiting on a save dialog.")
             case .failed(let message):
                 Button("Couldn't quit") { memory.dismissQuitError(group.id) }
                     .help(message)
             case nil:
                 Button("Quit") { memory.quit(group.id) }
                     .disabled(!memory.canQuit(group))
-                    .help(memory.canQuit(group) ? "Ask \(group.displayName) to quit. It can still ask you to save." : "")
+                    .help(memory.canQuit(group) ? "Ask \(DisplayText.escaped(group.displayName)) to quit. It can still ask you to save." : "")
             }
         }
         .font(.callout)
@@ -136,15 +136,15 @@ extension View {
     /// The confirmation for a force quit. Cancel is the default button, per DESIGN.md.
     func forceQuitConfirmation(_ target: Binding<ProcessGroup?>, memory: MemoryModel) -> some View {
         alert(
-            "Force quit \(target.wrappedValue?.displayName ?? "app")?",
+            "Force quit \(target.wrappedValue.map { DisplayText.escaped($0.displayName) } ?? "app")?",
             isPresented: Binding(get: { target.wrappedValue != nil }, set: { if !$0 { target.wrappedValue = nil } }),
             presenting: target.wrappedValue
         ) { group in
             Button("Cancel", role: .cancel) { memory.cancelForceQuit(group.id) }
                 .keyboardShortcut(.defaultAction)
-            Button("Force Quit \(group.displayName)", role: .destructive) { memory.forceQuit(group.id) }
+            Button("Force Quit \(DisplayText.escaped(group.displayName))", role: .destructive) { memory.forceQuit(group.id) }
         } message: { group in
-            Text("\(group.displayName) didn't quit within 10 seconds. It may be waiting for you to save. "
+            Text("\(DisplayText.escaped(group.displayName)) didn't quit within 10 seconds. It may be waiting for you to save. "
                  + "Force quitting closes it immediately and any unsaved work will be lost.")
         }
     }
@@ -155,6 +155,7 @@ enum MemoryFormat {
     static func bytes(_ value: UInt64) -> String { ByteFormat.memory(value) }
 
     static func cpu(_ percent: Double) -> String {
-        percent < 0.05 ? "0%" : percent < 10 ? String(format: "%.1f%%", percent) : "\(Int(percent.rounded()))%"
+        guard percent.isFinite, percent >= 0 else { return "—" }
+        return percent < 0.05 ? "0%" : percent < 10 ? String(format: "%.1f%%", percent) : "\(Int(min(1_000_000, percent).rounded()))%"
     }
 }

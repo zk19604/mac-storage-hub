@@ -21,7 +21,8 @@ public struct AppIdentity: Codable, Sendable, Hashable {
 
 /// Boundary to `NSRunningApplication`. Each call returns false when the pid no longer matches the identity.
 public protocol AppTerminator: Sendable {
-    /// Polite request (`terminate()`); the app may ask to save, or refuse.
+    /// Returns true when identity matched and a polite request was attempted, even if the app refused.
+    /// False means identity was unavailable; no request was sent.
     func requestTerminate(_ app: AppIdentity) async -> Bool
     func forceTerminate(_ app: AppIdentity) async -> Bool
     func isRunning(_ app: AppIdentity) async -> Bool
@@ -166,5 +167,19 @@ public actor QuitCoordinator {
                 footprintBytes: bytes, outcome: outcome, detail: detail))
             return true
         } catch { return false }
+    }
+}
+
+extension AppIdentity {
+    /// Compare complete observations; missing data never matches.
+    public func matches(_ observed: AppIdentity) -> Bool {
+        guard pid > 0, let key = processKey, key.pid == pid, key.startTime > 0,
+              let bundleID, !bundleID.isEmpty, bundleID.utf8.count <= 255,
+              let launchDate, ProcessNumbers.validDate(launchDate),
+              let bundlePath, ProcessPath.valid(bundlePath), let observedPath = observed.bundlePath,
+              ProcessPath.valid(observedPath) else { return false }
+        return observed.pid == pid && observed.processKey == key && observed.bundleID == bundleID &&
+            observed.launchDate == launchDate &&
+            observedPath.precomposedStringWithCanonicalMapping == bundlePath.precomposedStringWithCanonicalMapping
     }
 }

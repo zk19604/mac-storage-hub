@@ -128,14 +128,14 @@ struct QuitAdvisorTests {
     // MARK: Runaway
 
     @Test func runawayIsFlaggedEvenWithLittleMemory() throws {
-        let busy = GroupStats(recentCPUPercent: 92, observedSeconds: 400, backgroundSeconds: 400)
+        let busy = GroupStats(recentCPUPercent: 92, observedSeconds: 400, backgroundSeconds: 400, sustainedHighCPUSeconds: 400)
         let s = try #require(QuitAdvisor.evaluate(app(footprint: 200 * mb, idle: 10 * 60, stats: busy), context: context))
         #expect(s.isRunaway)
         #expect(s.reason.contains("92% CPU for 6 minutes in the background"))
     }
 
     @Test(arguments: [
-        GroupStats(recentCPUPercent: 79, observedSeconds: 400, backgroundSeconds: 400),
+        GroupStats(recentCPUPercent: 79, observedSeconds: 400, backgroundSeconds: 400, sustainedHighCPUSeconds: 400),
         GroupStats(recentCPUPercent: 95, observedSeconds: 200, backgroundSeconds: 200),
         GroupStats(recentCPUPercent: 95, observedSeconds: 400, backgroundSeconds: 100),
     ])
@@ -144,7 +144,7 @@ struct QuitAdvisorTests {
     }
 
     @Test func runawayStillRespectsEligibility() {
-        let busy = GroupStats(recentCPUPercent: 300, observedSeconds: 900, backgroundSeconds: 900)
+        let busy = GroupStats(recentCPUPercent: 300, observedSeconds: 900, backgroundSeconds: 900, sustainedHighCPUSeconds: 900)
         #expect(QuitAdvisor.evaluate(app(regular: false, stats: busy), context: context) == nil)
     }
 

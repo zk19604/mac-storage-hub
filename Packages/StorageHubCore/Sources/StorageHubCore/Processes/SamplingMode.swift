@@ -45,11 +45,14 @@ public struct SamplingPolicy: Sendable, Equatable {
 
     /// Nil means don't schedule anything.
     public func interval(for mode: SamplingMode) -> TimeInterval? {
+        func bounded(_ value: TimeInterval, fallback: TimeInterval) -> TimeInterval {
+            value.isFinite ? min(3600, max(1, value)) : fallback
+        }
         switch mode {
-        case .active: activeInterval
-        case .background: backgroundInterval
-        case .batterySaver: max(batterySaverInterval, backgroundInterval)
-        case .paused: nil
+        case .active: return bounded(activeInterval, fallback: 3)
+        case .background: return bounded(backgroundInterval, fallback: 60)
+        case .batterySaver: return max(bounded(batterySaverInterval, fallback: 180), bounded(backgroundInterval, fallback: 60))
+        case .paused: return nil
         }
     }
 
@@ -58,4 +61,10 @@ public struct SamplingPolicy: Sendable, Equatable {
         guard let interval = interval(for: mode) else { return 0 }
         return mode == .active ? interval * 0.1 : interval * 0.25
     }
+}
+
+/// App-layer adapter supplies power state without putting IOKit or ProcessInfo in scheduling logic.
+public protocol PowerStateProvider: Sendable {
+    var isOnBattery: Bool { get }
+    var isLowPowerMode: Bool { get }
 }

@@ -39,15 +39,33 @@ public struct GroupStats: Codable, Sendable, Equatable {
     /// How long the group has been continuously observed. Bounds every "for N minutes" claim.
     public var observedSeconds: TimeInterval
     /// How long it has been continuously not frontmost, as far as we've seen.
+    public var sustainedHighCPUSeconds: TimeInterval = 0
     public var backgroundSeconds: TimeInterval
 
     public init(avgFootprintBytes: UInt64 = 0, peakFootprintBytes: UInt64 = 0, recentCPUPercent: Double = 0,
-                observedSeconds: TimeInterval = 0, backgroundSeconds: TimeInterval = 0) {
+                observedSeconds: TimeInterval = 0, backgroundSeconds: TimeInterval = 0, sustainedHighCPUSeconds: TimeInterval = 0) {
+        self.sustainedHighCPUSeconds = sustainedHighCPUSeconds
         self.avgFootprintBytes = avgFootprintBytes
         self.peakFootprintBytes = peakFootprintBytes
         self.recentCPUPercent = recentCPUPercent
         self.observedSeconds = observedSeconds
         self.backgroundSeconds = backgroundSeconds
+    }
+}
+
+// Additive decoding for the Phase 3 seam: snapshots made before continuity tracking remain readable.
+extension GroupStats {
+    private enum CodingKeys: String, CodingKey {
+        case avgFootprintBytes, peakFootprintBytes, recentCPUPercent, observedSeconds, backgroundSeconds, sustainedHighCPUSeconds
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(avgFootprintBytes: try values.decode(UInt64.self, forKey: .avgFootprintBytes),
+                  peakFootprintBytes: try values.decode(UInt64.self, forKey: .peakFootprintBytes),
+                  recentCPUPercent: try values.decode(Double.self, forKey: .recentCPUPercent),
+                  observedSeconds: try values.decode(Double.self, forKey: .observedSeconds),
+                  backgroundSeconds: try values.decode(Double.self, forKey: .backgroundSeconds),
+                  sustainedHighCPUSeconds: try values.decodeIfPresent(Double.self, forKey: .sustainedHighCPUSeconds) ?? 0)
     }
 }
 

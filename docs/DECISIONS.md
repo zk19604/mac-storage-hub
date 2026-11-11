@@ -43,7 +43,7 @@ Context: the brief said stale artifacts are shown first but only active ones are
 
 
 ## 014 - Process identity is (pid, start time); identity data cached per process
-Context: pids are recycled, and per-sample `proc_pidpath` calls are wasteful. Decision: key every process by `ProcessKey(pid, ri_proc_start_abstime)`. The start stamp comes from the same `proc_pid_rusage` call we already make, so a steady-state sample is one syscall per process; `PROC_PIDTBSDINFO` and `proc_pidpath` run once per new key. Consequence: CPU deltas can't span two processes; measured ~4 ms per sample for ~400 processes on an M3.
+Context: pids are recycled, and per-sample `proc_pidpath` calls are wasteful. Decision: key every process by `ProcessKey(pid, ri_proc_start_abstime)`. The start stamp comes from the same `proc_pid_rusage` call we already make, so a steady-state sample is one syscall per process; `PROC_PIDTBSDINFO` and `proc_pidpath` run once per new key. Consequence: CPU deltas can't span two processes; the inherited ~4 ms/sample claim has not been reproduced in this continuation; performance remains unmeasured.
 
 ## 015 - CPU % is percent of one core, from monotonic deltas
 Decision: CPU % = CPU-time delta / `CLOCK_UPTIME_RAW` delta, like Activity Monitor (a busy multithreaded app can exceed 100%). A process seen for the first time reads 0% rather than its lifetime average. Rusage ticks are converted with `mach_timebase_info`. Consequence: the runaway threshold (80%) means most of one core.
@@ -109,3 +109,10 @@ Decision: libproc buffers cap at 65,536 PIDs and 4 × MAXPATHLEN path bytes, UTF
 
 ## 035 - Bound concurrent audit-file opens
 Context: the inherited 50-writer log regression intermittently fails with EIO when run with the full suite; individual-file locks are acquired only after parent descriptors have been opened. Decision: serialize LocalCleanLogStorage operations within one process, retaining per-file flock for other processes. Consequence: concurrent bursts cannot multiply audit traversal descriptors; audit operations remain off the main actor. This shared storage change also protects Phase 2 action logs. The observed failure is reproduced; descriptor pressure is a plausible cause, not a verified kernel diagnosis.
+
+
+## 036 - Observation demand, sustained CPU and bounded activity
+Context: a rolling average does not prove a continuously busy app, and a UI-owned async loop retained its owner while asleep. Decision: an injected Core SamplingLoop uses monotonic configuration revisions, a weak owner and one cancellable sleeper; zero subscribers schedules nothing. Enabled background monitoring is an explicit subscriber. Runaway detection uses continuous interval evidence and resets when the app instance changes, becomes frontmost or falls below threshold. Unknown initial CPU deltas do not dilute the measured average. ActivityHistory bounds event state to 512 IDs/30 days and refuses future dates; last use before the current launch cannot suggest a newly launched app. Consequence: suggestions favor false negatives when observations are incomplete. macOS cannot prove foreground/CPU activity between observations; badges describe sampled evidence only.
+
+## 037 - Preserve additive snapshot decoding
+Decision: GroupStats decodes an absent sustainedHighCPUSeconds as zero, so the Phase 3 seam remains readable as continuity evidence is added. Force-quit audit intents and outcomes share an action UUID, while the reader returns the newest outcome per UUID. Action fields are bounded before JSON encoding and malformed/oversized history never creates a quit capability. Consequence: older snapshots remain readable but cannot claim sustained CPU without evidence; invalid logs remain unavailable rather than granting authority.

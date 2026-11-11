@@ -75,23 +75,22 @@ public enum QuitAdvisor {
                                 config: QuitAdvisorConfig = .init()) -> QuitSuggestion? {
         guard config.isValid, ProcessNumbers.validDate(context.now),
               let lastUsed = group.lastFrontmost, ProcessNumbers.validDate(lastUsed), lastUsed <= context.now,
-              group.stats.recentCPUPercent.isFinite, group.stats.recentCPUPercent >= 0,
+              group.stats.recentCPUPercent.isFinite, group.stats.recentCPUPercent >= 0, group.stats.recentCPUPercent <= 1_000_000,
+              group.stats.sustainedHighCPUSeconds.isFinite, group.stats.sustainedHighCPUSeconds >= 0,
               group.stats.observedSeconds.isFinite, group.stats.observedSeconds >= 0,
               group.stats.backgroundSeconds.isFinite, group.stats.backgroundSeconds >= 0,
               ineligibility(group, context: context, config: config) == nil else { return nil }
 
         let launched = group.launchDate ?? group.startDate
-        guard ProcessNumbers.validDate(launched), launched <= context.now else { return nil }
+        guard ProcessNumbers.validDate(launched), launched <= context.now, lastUsed >= launched else { return nil }
         let uptime = context.now.timeIntervalSince(launched)
-        let idleSince = group.lastFrontmost ?? max(launched, context.trackingSince)
-        let idle = context.now.timeIntervalSince(idleSince)
-        // Without a recorded activation from before tracking began, we only know a lower bound.
-        let idleIsLowerBound = group.lastFrontmost == nil && context.trackingSince > launched
+        let idle = context.now.timeIntervalSince(lastUsed)
         let footprint = group.footprintBytes
 
         let isRunaway = group.stats.recentCPUPercent > config.runawayCPUPercent
             && group.stats.observedSeconds >= config.runawayDuration
             && group.stats.backgroundSeconds >= config.runawayDuration
+            && group.stats.sustainedHighCPUSeconds >= config.runawayDuration
 
         var score = 0
         score += config.memorySteps.filter { footprint >= $0 }.count
@@ -105,13 +104,13 @@ public enum QuitAdvisor {
 
         var parts = [ByteFormat.memory(footprint)]
         if isRunaway {
-            parts.append("\(Int(min(1_000_000, group.stats.recentCPUPercent).rounded()))% CPU for \(DurationFormat.words(group.stats.backgroundSeconds)) in the background")
+            parts.append("\(Int(min(1_000_000, group.stats.recentCPUPercent).rounded()))% CPU for \(DurationFormat.words(group.stats.sustainedHighCPUSeconds)) in the background")
         }
         if uptime >= (config.uptimeSteps.first ?? .infinity) {
             parts.append("open \(DurationFormat.words(uptime))")
         }
         if idle >= config.minimumIdle {
-            parts.append("unused for \(DurationFormat.words(idle))\(idleIsLowerBound ? "+" : "")")
+            parts.append("unused for \(DurationFormat.words(idle))")
         }
         return QuitSuggestion(
             groupID: group.id, displayName: group.displayName, bundleID: group.bundleID, score: score,
