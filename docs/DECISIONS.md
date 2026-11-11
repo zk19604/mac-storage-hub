@@ -42,6 +42,36 @@ Decision: `~/Library/Caches/*` entries are built at scan time as `user_library_c
 Context: the brief said stale artifacts are shown first but only active ones are "not pre-selected". Decision: all artifacts are review tier and opt-in; "Select all stale" is one click. Artifacts under 512 KB are hidden to avoid one row per tiny `__pycache__`.
 
 
+## 014 - Process identity is (pid, start time); identity data cached per process
+Context: pids are recycled, and per-sample `proc_pidpath` calls are wasteful. Decision: key every process by `ProcessKey(pid, ri_proc_start_abstime)`. The start stamp comes from the same `proc_pid_rusage` call we already make, so a steady-state sample is one syscall per process; `PROC_PIDTBSDINFO` and `proc_pidpath` run once per new key. Consequence: CPU deltas can't span two processes; measured ~4 ms per sample for ~400 processes on an M3.
+
+## 015 - CPU % is percent of one core, from monotonic deltas
+Decision: CPU % = CPU-time delta / `CLOCK_UPTIME_RAW` delta, like Activity Monitor (a busy multithreaded app can exceed 100%). A process seen for the first time reads 0% rather than its lifetime average. Rusage ticks are converted with `mach_timebase_info`. Consequence: the runaway threshold (80%) means most of one core.
+
+## 016 - Rolling window uses 1-minute buckets
+Context: sampling runs every 3 s while visible and every 60-180 s otherwise. Decision: store per-minute buckets (sum, count, peak) and average the bucket means. Consequence: fixed memory (60 buckets per group), and minutes when the window was open don't outweigh minutes when it wasn't.
+
+## 017 - Memory uses binary units; disk stays decimal
+Context: Activity Monitor's "GB" is GiB; Finder's is 10^9. Mixing them made the same Slack read 1.8 GB in Activity Monitor and 1.93 GB here. Decision: `ByteFormat.memory` (binary) for every memory figure and threshold, `ByteFormat.string` (decimal) for disk. Consequence: numbers match the tool each one is compared against.
+
+## 018 - Memory bar adds "Cached files"
+Decision: the system bar has five parts (apps, wired, compressed, cached files, free) instead of four, so it sums to physical memory. "Used" is apps + wired + compressed, as in Activity Monitor.
+
+## 019 - "Last used" is when an app stops being frontmost
+Context: the brief recorded last-activated times, which would call an app used all day "unused since 9am". Decision: record the time an app loses frontmost status, per bundle id, in UserDefaults (local only, 30-day retention), plus the date tracking began. Idle time before tracking began is a lower bound, shown as "2 days+". Consequence: suggestions work across relaunches of StorageHub; nothing leaves the Mac.
+
+## 020 - Grouping rules beyond "outermost .app"
+Decision: (1) a nested bundle that is itself a regular running app (Simulator inside Xcode) gets its own row; (2) executables named like a version (`claude/versions/2.1.310`) take the nearest meaningful folder name; (3) other non-app processes group by executable name under "System & background". XPC services inside system frameworks (Safari WebContent) are not attributed to their app; that needs the private responsibility API, which we avoid.
+
+## 021 - Force quit needs a token from a timed-out graceful quit
+Decision: mirror the Cleaner's "execute accepts only a CleanPreview". `QuitCoordinator.forceQuit` accepts only a `PendingForceQuit`, which only `quit` creates after the 10 s grace period; each token works once and is discarded on cancel. The adapter re-checks pid, bundle id and launch date before acting. Quit actions are logged to a separate `action-log.jsonl` (`ActionLog`), not mixed into the clean log. Consequence: no code path can force quit automatically or hit a recycled pid.
+
+## 022 - Active sampling only while the Apps view is really on screen
+Decision: `.active` is driven by an occlusion-aware visibility reporter on the popover and on the Apps & Memory section itself, not by "main window open" (Overview or Clean don't need 3 s process samples). Added `.paused` for when background monitoring is turned off. Sleeps carry timer tolerance. Battery state is re-read each pass instead of subscribing to IOKit power notifications; Low Power Mode changes reschedule immediately. Consequence: an unplug takes effect within one background interval.
+
+## 023 - Debug-only perf hook
+Decision: Debug builds accept `-perf-open-apps` to open the Apps & Memory window at launch, so `scripts/measure-cpu.sh` can measure the window-open budget unattended. Compiled out of Release.
+
 ## 024 - Scan caches cannot authorize removal
 Context: JSON scan snapshots are editable and include paths. Decision: target path actions derive from registry detection, plans are held by the Cleaner and consumed before any suspension, and the app refreshes live targets/artifacts before preview. Consequence: cached paths and unknown or replayed plans cannot authorize filesystem actions; a fresh preview is required after execution.
 

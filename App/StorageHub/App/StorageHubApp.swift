@@ -9,7 +9,8 @@ struct StorageHubApp: App {
             MenuBarContentView()
                 .environment(model)
         } label: {
-            Label(model.menuBarTitle, systemImage: "internaldrive")
+            MenuBarLabel()
+                .environment(model)
         }
         .menuBarExtraStyle(.window)
 

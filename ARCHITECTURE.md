@@ -43,7 +43,7 @@ mac-storage-hub/
 │   │   │   ├── Platform/     protocols: FileSystem, ProcessRunner, Clock, Keychain
 │   │   │   ├── Storage/      StorageScanner actor, target registry, size cache, stale finder
 │   │   │   ├── Cleaner/      preview, trash/delete executor, clean log
-│   │   │   ├── Processes/    ProcessMonitor, app grouping, quit heuristic
+│   │   │   ├── Processes/    libproc sampler, system memory, grouping, ProcessMonitor, QuitAdvisor, QuitCoordinator, ActionLog
 │   │   │   ├── Threats/      signature checks, persistence baseline + diff
 │   │   │   ├── Thermal/      ThermalMonitor (public API)
 │   │   │   ├── Snapshots/    SnapshotStore (GRDB), migrations, models
@@ -52,7 +52,7 @@ mac-storage-hub/
 │   │   └── Tests/StorageHubCoreTests/   unit tests + Fixtures/
 │   └── StorageHubSensors/    OPTIONAL private-API temps/fans (isolated, fail-soft)
 ├── project.yml               XcodeGen spec (the .xcodeproj is generated, not committed)
-├── scripts/                  test-core, typecheck-app; later sign, make-dmg (shell)
+├── scripts/                  test-core, typecheck-app, measure-cpu; later sign, make-dmg (shell)
 └── .gitignore
 ```
 
@@ -64,7 +64,8 @@ mac-storage-hub/
  StorageHubCore
   ├─ StorageScanner (actor) ── TargetRegistry ── SizeCache
   ├─ Cleaner ───────────────── Preview → Trash|Delete → CleanLog
-  ├─ ProcessMonitor ────────── libproc sampler (adaptive interval)
+  ├─ ProcessMonitor ────────── LibprocSampler + HostSystemMemory → AppGrouper → rolling window
+  ├─ QuitAdvisor / QuitCoordinator ── suggestions (pure) → terminate → ActionLog
   ├─ ThreatHeuristics ──────── signing check, persistence diff vs baseline
   ├─ ThermalMonitor ────────── ProcessInfo.thermalState
   ├─ SnapshotStore (SQLite) ── daily snapshots, clean log, baselines
@@ -96,12 +97,16 @@ Pipeline: `plan(targets) -> CleanPreview -> confirm -> execute -> CleanLog`.
 - Rules in `docs/SAFETY.md` are enforced here, not in the UI.
 
 ### 5.3 Processes
-- Memory: `proc_pid_rusage` -> `ri_phys_footprint` (matches Activity Monitor). Never RSS.
-- CPU: two `proc_pidinfo(PROC_PIDTASKINFO)` samples, delta over wall time.
-- Uptime/frontmost: `NSWorkspace.runningApplications` (`launchDate`, `isActive`).
-- Grouping: map helper processes to their parent `.app` bundle (path prefix, then responsible-process fallback).
-- Sampling cadence: ~5s with popover open, ~30-60s closed, slower on battery or Low Power Mode.
-- **Quit suggestion score:** memory above threshold + running > N days + not frontmost + low recent CPU. Output includes a human-readable reason ("Slack: 1.8 GB, open 6 days, idle"). Action is `NSRunningApplication.terminate()`; force-kill needs explicit confirmation.
+Files in `Processes/`. Everything below the app layer is UI-free and tested with fakes.
+- **Sampling** (`ProcessSampler`, real impl `LibprocSampler`): `proc_listallpids`, then one `proc_pid_rusage(RUSAGE_INFO_CURRENT)` per process per sample. Memory is `ri_phys_footprint` (Activity Monitor's "Memory" column; never RSS). CPU time is `ri_user_time + ri_system_time`, converted from Mach ticks with `mach_timebase_info` (125/3 ns per tick on Apple Silicon). `proc_pidinfo(PROC_PIDTBSDINFO)` and `proc_pidpath` run once per new process and are cached. EPERM processes (root/other users) are skipped and counted as inaccessible. Buffers are reused across samples.
+- **Identity:** processes are keyed by `ProcessKey(pid, startTime)` where `startTime` is `ri_proc_start_abstime`, so a recycled pid is a new process and CPU deltas never span two processes.
+- **System memory** (`SystemMemoryReader`, real impl `HostSystemMemory`): `hw.memsize`, `host_statistics64(HOST_VM_INFO64)` split into app / wired / compressed / cached files / free (the five parts sum to total), `vm.swapusage`, and `kern.memorystatus_vm_pressure_level`. `MemoryPressureObserver` wraps `DispatchSource.makeMemoryPressureSource` for immediate transitions.
+- **Grouping** (`AppGrouper`, pure): a process belongs to the outermost `.app` in its path, so Chrome/Electron helpers several bundles deep roll up. A nested bundle that is itself a regular running app (Simulator inside Xcode) gets its own row. Everything else groups by executable name (version-named executables like `claude/versions/2.1.3` use the tool folder) and is shown under "System & background". Limitation: XPC services that live in system frameworks (Safari's WebContent) can't be attributed by path; that needs the private responsibility API, which we don't use.
+- **Monitor** (`ProcessMonitor` actor): CPU % = CPU-time delta / monotonic wall delta, per key (percent of one core, like Activity Monitor). A rolling window (default 60 min, 1-minute buckets, mean of bucket means) gives per-group average/peak footprint and recent CPU, plus system used memory. Exposes `ProcessSnapshot` and `MemoryStats` (Codable; the Phase 3 persistence seam).
+- **Cadence** (`SamplingPolicy`, pure): `.active` 3 s while the popover or the Apps & Memory section is actually on screen (occlusion-aware), `.background` 30-300 s (default 60), `.batterySaver` (Low Power Mode, or on battery when enabled; default 180 s), `.paused` when background monitoring is off. Sleeps use timer tolerance so the OS can coalesce wakeups.
+- **Activity** (`AppActivityProvider`): real adapter `AppActivityMonitor` in the app layer, driven by NSWorkspace notifications (no polling). "Last used" is the moment an app stops being frontmost, kept per bundle id in UserDefaults for 30 days. Before tracking began, idle time is a lower bound and the UI says so ("unused for 2 days+").
+- **Quit suggestions** (`QuitAdvisor`, pure): eligible only if regular GUI app, not frontmost, not StorageHub, not system-protected, not on the user's never-suggest list. Score: memory steps (500 MB / 1 GB / 2 GB), idle steps (2 h / 1 d / 3 d), uptime steps (1 d / 3 d), +1 for low recent CPU. Gates: minimum footprint and idle (user-adjustable), minimum score 3. Separate runaway flag: recent CPU > 80% for 5+ minutes while not frontmost. All numbers in `QuitAdvisorConfig`. Output includes a reason like "Slack: 1.8 GB, open 6 days, unused for 2 days".
+- **Quitting** (`QuitCoordinator` actor, `AppTerminator` protocol, real adapter `AppActivityMonitor`): `NSRunningApplication.terminate()`, then poll up to 10 s. If still running, it returns a `PendingForceQuit` token; `forceQuit` accepts only that token, once, after the user confirms data loss. The adapter re-verifies pid + bundle id + launch date before every action. Every attempt goes to `ActionLog` (`action-log.jsonl`).
 
 ### 5.4 Threat heuristics (alert-only)
 Signals: unsigned / ad-hoc signed binaries with sustained high CPU/RAM; execution from `/tmp`, hidden folders, or randomized Application Support paths; system-name mimicry; **persistence diff** of `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, and login items versus a first-run baseline. Signature checks via `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidity`. Output is a `Finding { severity, reason, evidence, suggestedActions: [reveal, quit] }`. Nothing is auto-acted on.
@@ -145,7 +150,8 @@ Migrations are versioned and forward-only. Target IDs are foreign keys by conven
 - Network: outbound only for the user-initiated LLM call (and later update checks).
 
 ## 8. Performance budget
-- Idle (popover closed): < 0.5% CPU average, < 60 MB resident.
+- Idle (popover closed): < 0.5% CPU average, < 60 MB resident. Phase 2 target with app monitoring on: < 1% average over 10 minutes; Apps window open: < 3%.
+- Measure with `scripts/measure-cpu.sh <app> [seconds] [--open-apps]` (CPU-time delta from the kernel); `--open-apps` needs a Debug build. The app also shows its own footprint and 5-minute CPU in Settings and the Apps footer.
 - No full-disk scan on launch; scans are user-initiated or scheduled once daily with throttling.
 - Battery-saver mode: lengthen intervals, skip background rescans.
 

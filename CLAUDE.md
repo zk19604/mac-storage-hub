@@ -13,7 +13,7 @@ Project guide for Claude Code. Read this first, then `ARCHITECTURE.md`, `DESIGN.
 Personal tool first, shareable ad-hoc-signed DMG later. No paid developer account.
 
 ## Status
-Phases 0 and 1 are built (menu bar shell, storage scan and clean, project artifacts, clean log). Next in build order: processes, then history and reports, health checks, AI, polish and DMG. Do not skip ahead.
+Phases 0-2 are built (menu bar shell, storage scan and clean, project artifacts, clean log; apps and memory monitor with quit suggestions and an action log). Next in build order: history and reports (Phase 3 persists `MemoryStats`), health checks, AI, polish and DMG. Do not skip ahead.
 
 ## Hard rules (non-negotiable)
 - **Deletion safety is the product.** Every delete goes: scan -> preview (exact paths + sizes) -> user confirm -> Trash by default -> log. See `docs/SAFETY.md`. Never add a code path that deletes without a preview and a log entry.
@@ -48,4 +48,5 @@ See the tree in `ARCHITECTURE.md` section 3. Agent roles and boundaries are in `
 - `xcodegen && xcodebuild -scheme StorageHub -configuration Debug build` (needs full Xcode)
 - `scripts/test-core.sh` runs `swift test` on StorageHubCore (works with Command Line Tools only)
 - `scripts/typecheck-app.sh` type-checks the app sources without Xcode
+- `scripts/measure-cpu.sh <StorageHub.app> [seconds] [--open-apps]` measures the app's average CPU and footprint
 - `scripts/make-dmg.sh` is still to come

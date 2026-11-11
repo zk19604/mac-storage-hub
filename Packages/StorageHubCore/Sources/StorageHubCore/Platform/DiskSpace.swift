@@ -52,4 +52,11 @@ public enum ByteFormat {
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
     }
+
+    /// Binary units, matching Activity Monitor's Memory column (its "GB" is GiB).
+    public static func memory(_ bytes: UInt64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .memory
+        return formatter.string(fromByteCount: Int64(clamping: bytes))
+    }
 }

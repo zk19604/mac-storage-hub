@@ -26,6 +26,14 @@ Every path goes through `PathSafety.validate` at plan time and again at execute 
 Refused: empty or relative paths; anything outside the home folder and the explicit allowlist (`/`, `/System`, `/Library`, `/Applications`, `/usr`, `/bin`, `/private`, ...); the home folder; every top-level folder under home (`~/Documents`, `~/Library`, `~/.ssh`, ...); direct children of `~/Library`; protected subtrees (`Keychains`, `Mobile Documents`, `CloudStorage`, `Mail`, `Messages`, `Safari`, `MobileSync`); and any symlink whose resolved target lands outside the allowed roots or on a protected folder. Comparison is case-insensitive because APFS usually is.
 "Contents of a folder" actions validate each child, so `~/.Trash` can be emptied without making `~/.Trash` itself deletable.
 
+## Quitting apps (Phase 2)
+Quitting is the other destructive action: unsaved work can be lost. Enforced in `QuitCoordinator`, not the UI.
+1. **Graceful first.** Quit sends `NSRunningApplication.terminate()`; the app may ask to save or refuse.
+2. **Force quit is never automatic.** It is offered only after a graceful quit is still running after 10 s, behind a confirmation that says unsaved work will be lost, with Cancel as the default button. `forceQuit` accepts only the one-time `PendingForceQuit` token that the timed-out `quit` returned.
+3. **Right process.** Before every action the adapter re-checks pid, bundle id and launch date; a recycled pid is refused.
+4. **Never suggested:** StorageHub itself, the frontmost app, non-GUI processes, session-critical apps (Finder, Dock, loginwindow, WindowServer, SystemUIServer, Control Center, ...), and anything on the user's never-suggest list. Suggestions are a heuristic and never act.
+5. **Logged.** Every quit and force quit, with its outcome, goes to `action-log.jsonl`.
+
 ## Review checklist (Safety reviewer)
 - [ ] Preview shows exact paths and sizes
 - [ ] Default is Trash; permanent delete is opt-in with confirm
@@ -35,6 +43,8 @@ Refused: empty or relative paths; anything outside the home folder and the expli
 - [ ] Tool missing / FDA missing degrades gracefully
 - [ ] Tests use temp-dir fixtures, never the real home
 - [ ] Cancel is the default focus in destructive dialogs
+- [ ] Force quit only via a `PendingForceQuit` token after a timed-out graceful quit
+- [ ] Quit actions re-verify the app identity and are logged
 
 ## Required test cases
 Symlink pointing outside root; path with `..`; target root missing; permission denied mid-run; huge tree cancel; tool exits non-zero; duplicate paths across targets (counted once); path that changed between preview and execute (re-verify, skip if different).

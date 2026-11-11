@@ -13,9 +13,20 @@ final class AppSettings {
         static let safePermanent = "safeTierPermanent"
         static let reviewPermanent = "reviewTierPermanent"
         static let onboarded = "onboardingCompleted"
+        static let titleMode = "menuBarTitleMode"
+        static let monitorInBackground = "monitorAppsInBackground"
+        static let backgroundInterval = "appSampleIntervalSeconds"
+        static let saveBattery = "slowSamplingOnBattery"
+        static let suggestions = "quitSuggestionsEnabled"
+        static let suggestMinMB = "quitSuggestMinMemoryMB"
+        static let suggestMinIdleHours = "quitSuggestMinIdleHours"
+        static let neverSuggest = "quitNeverSuggest"
     }
 
     static let staleOptions = [14, 30, 60, 90]
+    static let backgroundIntervalOptions = [30, 60, 120, 300]
+    static let suggestMemoryOptions = [500, 1000, 2000, 4000]
+    static let suggestIdleOptions = [2, 24, 72]
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -26,6 +37,17 @@ final class AppSettings {
     var safeTierPermanent: Bool { didSet { defaults.set(safeTierPermanent, forKey: Key.safePermanent) } }
     var reviewTierPermanent: Bool { didSet { defaults.set(reviewTierPermanent, forKey: Key.reviewPermanent) } }
     var onboardingCompleted: Bool { didSet { defaults.set(onboardingCompleted, forKey: Key.onboarded) } }
+
+    var menuBarTitleMode: MenuBarTitleMode { didSet { defaults.set(menuBarTitleMode.rawValue, forKey: Key.titleMode) } }
+    /// Off: apps are only sampled while the popover or window is open.
+    var monitorInBackground: Bool { didSet { defaults.set(monitorInBackground, forKey: Key.monitorInBackground) } }
+    var backgroundIntervalSeconds: Int { didSet { defaults.set(backgroundIntervalSeconds, forKey: Key.backgroundInterval) } }
+    var slowSamplingOnBattery: Bool { didSet { defaults.set(slowSamplingOnBattery, forKey: Key.saveBattery) } }
+    var quitSuggestionsEnabled: Bool { didSet { defaults.set(quitSuggestionsEnabled, forKey: Key.suggestions) } }
+    var suggestMinMemoryMB: Int { didSet { defaults.set(suggestMinMemoryMB, forKey: Key.suggestMinMB) } }
+    var suggestMinIdleHours: Int { didSet { defaults.set(suggestMinIdleHours, forKey: Key.suggestMinIdleHours) } }
+    /// Bundle ids (or group ids for apps without one) never suggested for quitting.
+    var neverSuggest: [String] { didSet { defaults.set(neverSuggest, forKey: Key.neverSuggest) } }
 
     init(defaults: UserDefaults = .standard, fs: FileSystem = LocalFileSystem()) {
         self.defaults = defaults
@@ -41,10 +63,50 @@ final class AppSettings {
         safeTierPermanent = defaults.bool(forKey: Key.safePermanent)
         reviewTierPermanent = defaults.bool(forKey: Key.reviewPermanent)
         onboardingCompleted = defaults.bool(forKey: Key.onboarded)
+        menuBarTitleMode = defaults.string(forKey: Key.titleMode).flatMap(MenuBarTitleMode.init) ?? .disk
+        monitorInBackground = defaults.object(forKey: Key.monitorInBackground) as? Bool ?? true
+        let interval = defaults.integer(forKey: Key.backgroundInterval)
+        backgroundIntervalSeconds = Self.backgroundIntervalOptions.contains(interval) ? interval : 60
+        slowSamplingOnBattery = defaults.object(forKey: Key.saveBattery) as? Bool ?? true
+        quitSuggestionsEnabled = defaults.object(forKey: Key.suggestions) as? Bool ?? true
+        let minMB = defaults.integer(forKey: Key.suggestMinMB)
+        suggestMinMemoryMB = Self.suggestMemoryOptions.contains(minMB) ? minMB : 500
+        let idle = defaults.integer(forKey: Key.suggestMinIdleHours)
+        suggestMinIdleHours = Self.suggestIdleOptions.contains(idle) ? idle : 2
+        neverSuggest = defaults.stringArray(forKey: Key.neverSuggest) ?? []
+    }
+
+    var samplingPolicy: SamplingPolicy {
+        var policy = SamplingPolicy()
+        policy.backgroundInterval = TimeInterval(backgroundIntervalSeconds)
+        policy.saveBatteryWhenUnplugged = slowSamplingOnBattery
+        policy.monitorInBackground = monitorInBackground
+        return policy
+    }
+
+    var quitAdvisorConfig: QuitAdvisorConfig {
+        var config = QuitAdvisorConfig()
+        config.minimumFootprint = UInt64(suggestMinMemoryMB) << 20
+        config.minimumIdle = TimeInterval(suggestMinIdleHours) * 3600
+        return config
     }
 
     var deletionPolicy: DeletionPolicy {
         DeletionPolicy(safeTier: safeTierPermanent ? .permanent : .trash,
                        reviewTier: reviewTierPermanent ? .permanent : .trash)
+    }
+}
+
+enum MenuBarTitleMode: String, CaseIterable, Identifiable {
+    case disk, diskAndMemory, iconOnly
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .disk: "Free disk space"
+        case .diskAndMemory: "Free disk space and memory used"
+        case .iconOnly: "Icon only"
+        }
     }
 }

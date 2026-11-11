@@ -54,7 +54,11 @@ final class AppModel {
     private(set) var history: [CleanLogEntry] = []
     private(set) var totalReclaimed: Int64 = 0
 
-    let settings = AppSettings()
+    let settings: AppSettings
+    let memory: MemoryModel
+
+    /// Sidebar selection, here so the popover can open a specific section.
+    var mainSection: MainSection? = .overview
 
     @ObservationIgnored private let paths = AppPaths.standard()
     @ObservationIgnored private let home = FileManager.default.homeDirectoryForCurrentUser
@@ -72,6 +76,9 @@ final class AppModel {
     @ObservationIgnored private var cleanTask: Task<Void, Never>?
 
     init() {
+        let settings = AppSettings()
+        self.settings = settings
+        memory = MemoryModel(settings: settings, paths: AppPaths.standard())
         let runner = LocalProcessRunner()
         let scanner = StorageScanner(fs: fs, runner: runner)
         let box = targetBox
@@ -97,7 +104,14 @@ final class AppModel {
     // MARK: - Derived
 
     var menuBarTitle: String {
-        diskSpace.map { ByteFormat.string($0.availableBytes) } ?? "--"
+        let disk = diskSpace.map { ByteFormat.string($0.availableBytes) } ?? "--"
+        switch settings.menuBarTitleMode {
+        case .disk: return disk
+        case .diskAndMemory:
+            guard let used = memory.memory?.usedFraction else { return disk }
+            return "\(disk) · \(Int((used * 100).rounded()))% RAM"
+        case .iconOnly: return ""
+        }
     }
 
     var visibleTargets: [CleanupTarget] { targets }

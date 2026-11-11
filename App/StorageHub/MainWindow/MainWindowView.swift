@@ -4,6 +4,7 @@ enum MainSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case clean = "Clean"
     case artifacts = "Project artifacts"
+    case apps = "Apps & Memory"
     case history = "History"
 
     var id: String { rawValue }
@@ -13,6 +14,7 @@ enum MainSection: String, CaseIterable, Identifiable {
         case .overview: "chart.bar.xaxis"
         case .clean: "sparkles"
         case .artifacts: "folder.badge.gearshape"
+        case .apps: "memorychip"
         case .history: "clock.arrow.circlepath"
         }
     }
@@ -20,20 +22,20 @@ enum MainSection: String, CaseIterable, Identifiable {
 
 struct MainWindowView: View {
     @Environment(AppModel.self) private var model
-    @State private var section: MainSection? = .overview
 
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            List(MainSection.allCases, selection: $section) { item in
+            List(MainSection.allCases, selection: $model.mainSection) { item in
                 Label(item.rawValue, systemImage: item.symbol).tag(item)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
-            switch section ?? .overview {
+            switch model.mainSection ?? .overview {
             case .overview: OverviewView()
             case .clean: CleanView()
             case .artifacts: ArtifactsView()
+            case .apps: AppsMemoryView()
             case .history: HistoryView()
             }
         }

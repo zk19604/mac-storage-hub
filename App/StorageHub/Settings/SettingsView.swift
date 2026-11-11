@@ -21,6 +21,65 @@ struct SettingsView: View {
                 if let message = launchAtLogin.errorMessage {
                     Text(message).font(.callout).foregroundStyle(.red)
                 }
+                Picker("Menu bar shows", selection: $settings.menuBarTitleMode) {
+                    ForEach(MenuBarTitleMode.allCases) { Text($0.label).tag($0) }
+                }
+            }
+
+            Section("Apps and memory") {
+                Toggle("Keep monitoring when StorageHub is closed", isOn: $settings.monitorInBackground)
+                Picker("Check every", selection: $settings.backgroundIntervalSeconds) {
+                    ForEach(AppSettings.backgroundIntervalOptions, id: \.self) { seconds in
+                        Text(seconds < 60 ? "\(seconds) seconds" : "\(seconds / 60) min").tag(seconds)
+                    }
+                }
+                .disabled(!settings.monitorInBackground)
+                Toggle("Check less often on battery", isOn: $settings.slowSamplingOnBattery)
+                    .disabled(!settings.monitorInBackground)
+                Text("While the popover or Apps window is open it updates every 3 s. Low Power Mode always slows it down.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let own = model.memory.ownGroup {
+                    LabeledContent("StorageHub itself") {
+                        Text("\(MemoryFormat.bytes(own.footprintBytes)) · \(MemoryFormat.cpu(own.stats.recentCPUPercent)) CPU, 5-min avg")
+                            .monospacedDigit()
+                    }
+                }
+            }
+
+            Section("Quit suggestions") {
+                Toggle("Suggest apps to quit", isOn: $settings.quitSuggestionsEnabled)
+                Picker("Using at least", selection: $settings.suggestMinMemoryMB) {
+                    ForEach(AppSettings.suggestMemoryOptions, id: \.self) { mb in
+                        Text(MemoryFormat.bytes(UInt64(mb) << 20)).tag(mb)
+                    }
+                }
+                .disabled(!settings.quitSuggestionsEnabled)
+                Picker("Unused for at least", selection: $settings.suggestMinIdleHours) {
+                    ForEach(AppSettings.suggestIdleOptions, id: \.self) { hours in
+                        Text(hours < 24 ? "\(hours) hours" : hours == 24 ? "1 day" : "\(hours / 24) days").tag(hours)
+                    }
+                }
+                .disabled(!settings.quitSuggestionsEnabled)
+                LabeledContent("Never suggest") {
+                    Menu("Add app") {
+                        ForEach(neverSuggestCandidates, id: \.key) { candidate in
+                            Button(candidate.name) { settings.neverSuggest.append(candidate.key) }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(neverSuggestCandidates.isEmpty)
+                }
+                ForEach(settings.neverSuggest, id: \.self) { key in
+                    HStack {
+                        Text(name(forNeverSuggest: key)).lineLimit(1)
+                        Spacer()
+                        Button { settings.neverSuggest.removeAll { $0 == key } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove \(name(forNeverSuggest: key))")
+                    }
+                }
+                Text("Suggestions are a heuristic. StorageHub never quits anything on its own.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Cleaning") {
@@ -52,8 +111,26 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 520)
+        .frame(width: 480, height: 620)
         .onAppear { launchAtLogin.refresh() }
+        .onChange(of: model.settings.samplingPolicy) { model.memory.reschedule() }
+        .onChange(of: model.settings.quitAdvisorConfig) { model.memory.updateSuggestions() }
+        .onChange(of: model.settings.quitSuggestionsEnabled) { model.memory.updateSuggestions() }
+        .onChange(of: model.settings.neverSuggest) { model.memory.updateSuggestions() }
+    }
+
+    /// Running regular apps not already excluded.
+    private var neverSuggestCandidates: [(key: String, name: String)] {
+        let excluded = Set(model.settings.neverSuggest)
+        return (model.memory.snapshot?.groups ?? [])
+            .filter { $0.isRegularApp && $0.bundleID != model.memory.selfBundleID }
+            .map { (key: $0.bundleID ?? $0.id, name: $0.displayName) }
+            .filter { !excluded.contains($0.key) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func name(forNeverSuggest key: String) -> String {
+        model.memory.snapshot?.groups.first { ($0.bundleID ?? $0.id) == key }?.displayName ?? key
     }
 
     private func addFolder() {

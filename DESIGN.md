@@ -100,7 +100,7 @@ SF Symbols in `ultralight`/`thin` weight, monochrome rendering. Menu bar glyph i
 All surfaces use `plate` with a 1-hairline `mid` outline. No window shadow beyond the system default for the popover.
 
 ## 5. Menu bar item
-- Default: monochrome template glyph + free space in mono, e.g. `212 GB`. Options: icon only, free space, RAM %, hidden when healthy.
+- Default: monochrome template glyph + free space in mono, e.g. `212 GB`. Options (built): free space, free space + RAM % (`212 GB · 62% RAM`), icon only. Later: hidden when healthy.
 - States via glyph, not color: normal, low space (glyph gains an inner dash), thermal serious+ (glyph with a tick mark), finding present (small dot).
 - Click opens the popover. Right-click: Refresh, Settings, Quit.
 
@@ -121,10 +121,21 @@ Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. 
 - Buttons: **Cancel** (default focus) · **Clean 23 items · 14.2 GB** (solid, the only filled element).
 - After: result sheet with reclaimed bytes, failures listed, "Items are in Trash" hint.
 
-### Apps tab
-- Rows grouped by parent app: icon (monochrome), name, memory, CPU, uptime in mono columns. Helpers collapse under the parent with a hairline indent.
-- Sort by memory (default), CPU, or uptime via text toggles.
-- "Suggested to quit" block at top: outlined box, reason text, **Quit** (graceful). Force quit only through confirmation.
+### Memory block (Phase 2; the popover is not yet tabbed)
+- Header "MEMORY" with the pressure mark on the right: `○` normal, `◐` warning, `●` critical, plus the word.
+- Stacked memory bar (no legend), "9.8 GB used of 16 GB" in mono.
+- Top three apps by memory: name, footprint in mono, **Quit** (graceful). In flight: "Quitting…"; if still running after 10 s: **Force Quit…**, which opens the confirmation.
+- One link line when there are suggestions: "3 apps could be quit to free ~4.1 GB", opening Apps & Memory.
+
+### Apps & Memory (main window section)
+- Header: used/total as the screen's large numeral, pressure mark, swap used, stacked bar of apps / wired / compressed / cached files / free (tones of one neutral, named in a legend), and a one-hour line chart (used memory, dashed rule at total, avg/peak labelled in text).
+- "Suggested to quit" outlined box: dot marks (`·` memory, `···` runaway CPU), the reason sentence, **Quit**. Footnote that it is a heuristic.
+- Table: monochrome icon, name (with process count), memory, CPU, uptime ("6d 4h"), last used ("2h ago", "now"), outlined badge ("could quit", "high CPU"). Sortable columns, toolbar search. App rows expand to helper processes; a "System & background" row holds non-app processes grouped by executable. Context menu: Quit, Never suggest quitting, Reveal in Finder.
+- Footer: process count, how many processes belong to other users and can't be read, StorageHub's own memory and 5-minute CPU, current sampling interval.
+- Force quit confirmation: "Force quit Slack?" / "…didn't quit within 10 seconds. It may be waiting for you to save. Force quitting closes it immediately and any unsaved work will be lost." Buttons **Cancel** (default) and **Force Quit Slack**.
+
+### Apps tab (later, when the popover gets tabs)
+- Same rows as the table above, condensed; sort by memory (default), CPU, or uptime via text toggles.
 
 ### Health tab
 - Thermal state as a word plus a 4-step line scale (nominal / fair / serious / critical) with a marker tick; plain-language meaning beneath.
@@ -147,6 +158,8 @@ Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. 
 ## 9. Settings
 Single scrolling page, sections divided by hairlines.
 - General: launch at login, menu bar label, battery-saver mode.
+- Apps and memory: keep monitoring when closed, check interval (30 s-5 min), check less often on battery, StorageHub's own cost.
+- Quit suggestions: on/off, minimum memory, minimum time unused, never-suggest list.
 - Storage: project roots, staleness days, visible tiers, default Trash vs delete (delete requires per-run opt-in).
 - Greeting and report: enable, earliest hour, delivery style.
 - Health: sensors toggle, suspicious-process checks, re-baseline persistence.

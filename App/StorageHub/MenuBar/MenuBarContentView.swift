@@ -35,6 +35,13 @@ struct MenuBarContentView: View {
 
             Divider()
 
+            MemorySection {
+                model.mainSection = .apps
+                openMain()
+            }
+
+            Divider()
+
             Button("Open StorageHub…") { openMain() }
             Button("Settings…") {
                 openSettings()
@@ -45,8 +52,12 @@ struct MenuBarContentView: View {
                 .keyboardShortcut("q")
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 320)
         .onAppear { model.refreshDisk() }
+        .background(WindowVisibilityReporter { visible in
+            model.memory.setVisible(.popover, visible)
+            if visible { model.refreshDisk() }
+        })
     }
 
     private func openMain() {
