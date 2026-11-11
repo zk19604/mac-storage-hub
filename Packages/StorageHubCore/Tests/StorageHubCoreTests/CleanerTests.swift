@@ -343,3 +343,29 @@ struct CleanLogTests {
         #expect(await log.totalReclaimed() == 0)
     }
 }
+
+extension CleanerTests {
+    @Test func tamperedScanCannotSupplyDeletionPaths() async throws {
+        let rig = try Rig()
+        let allowed = try rig.t.dir("home/.cache/allowed")
+        let injected = try rig.t.dir("home/Documents/precious")
+        try rig.t.file("home/Documents/precious/keep", bytes: 100)
+        let target = rig.target("cache", paths: [allowed], action: .deletePaths(.itself))
+        let scan = TargetScan(id: "cache", bytes: 100, resolvedPaths: [injected])
+        let plan = await rig.cleaner.makePlan(targets: [target], scans: ["cache": scan], artifacts: [],
+                                             selection: .init(targetIDs: ["cache"]), policy: .init())
+        #expect(!plan.runnableItems.contains { $0.displayDescription == injected.path })
+    }
+
+    @Test func planCannotExecuteTwice() async throws {
+        let rig = try Rig()
+        let cache = try rig.t.dir("home/.cache/tool")
+        let target = rig.target("tool", paths: [cache], action: .command(CommandSpec("tool", ["clean"]), fallbackDeletesPaths: false))
+        rig.runner.set("tool clean", .init(status: .exited(0)))
+        let plan = await rig.plan([target])
+        async let first = rig.cleaner.execute(plan, dryRun: false)
+        async let second = rig.cleaner.execute(plan, dryRun: false)
+        _ = await (first, second)
+        #expect(rig.runner.calls.filter { $0.display == "tool clean" }.count == 1)
+    }
+}
