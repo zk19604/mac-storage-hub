@@ -38,3 +38,8 @@ Refused: empty or relative paths; anything outside the home folder and the expli
 
 ## Required test cases
 Symlink pointing outside root; path with `..`; target root missing; permission denied mid-run; huge tree cancel; tool exits non-zero; duplicate paths across targets (counted once); path that changed between preview and execute (re-verify, skip if different).
+
+## Phase 1.5 input boundaries
+Raw paths containing traversal components, NUL bytes, components over 255 UTF-8 bytes, or paths of 4096 UTF-8 bytes or more are refused. Symlink parents below an allowed root are refused even when they point to another cache. Comparisons normalize Unicode before case-insensitive containment checks. Scan-cache paths never authorize removal. Plans belong to one Cleaner and can execute once; dry runs do not consume them.
+
+Tools run without inherited PATH, cache overrides, shell startup files, dynamic-loader settings or credentials. Search directories are `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin`, `/usr/local/bin`, and the configured home's `.cargo/bin`, `.bun/bin`, `.local/bin`, in that order. Symlinked installations in those locations are trusted as part of the installation. Tools outside them are unavailable. Stdout/stderr each retain at most 1 MiB; deadlines kill the process group.

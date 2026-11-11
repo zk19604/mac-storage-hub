@@ -14,6 +14,7 @@ public actor Cleaner {
     private let running: RunningProcessProvider
     private let clock: WallClock
     private let remeasure: Remeasure
+    private var issuedPlans: [UUID: CleanPlan] = [:]
 
     public init(fs: FileSystem, runner: ProcessRunner, safety: PathSafety, log: CleanLog,
                 disk: DiskSpaceService? = nil, running: RunningProcessProvider = NoRunningProcesses(),
@@ -56,11 +57,25 @@ public actor Cleaner {
         }
 
         let (deduped, removed) = Self.dropOverlaps(items)
-        return CleanPlan(items: deduped, createdAt: clock.now, duplicatesRemoved: removed)
+        let plan = CleanPlan(items: deduped, createdAt: clock.now, duplicatesRemoved: removed)
+        if issuedPlans.count >= 32 { issuedPlans.removeAll() }
+        issuedPlans[plan.token] = plan
+        return plan
     }
 
     private func planItems(for target: CleanupTarget, scan: TargetScan, policy: DeletionPolicy,
                            warnings: [String]) -> [CleanPlanItem] {
+        // Cached scans supply estimates, never authority. Re-derive paths from trusted registry detection.
+        var scan = scan
+        switch target.detection {
+        case .paths(let paths): scan.resolvedPaths = paths.filter { fs.exists($0) }
+        case .matching(let directory, let prefix, let suffix):
+            scan.resolvedPaths = ((try? fs.listDirectory(directory)) ?? []).filter {
+                !$0.isSymlink && $0.name.hasPrefix(prefix) && $0.name.hasSuffix(suffix)
+            }.map(\.url)
+        case .command(_, _, let fallback): scan.resolvedPaths = fallback.filter { fs.exists($0) }
+        }
+        scan.bytes = max(0, scan.bytes)
         let defaultMethod = policy.method(for: target.risk)
         switch target.cleanAction {
         case .none, .custom:
@@ -154,7 +169,7 @@ public actor Cleaner {
             if case .removePath = item.action { claimed.append(path) }
             else if case .removeContents = item.action { claimed.append(path) }
         }
-        let order = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
+        let order = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         return (kept.sorted { (order[$0.id] ?? 0) < (order[$1.id] ?? 0) }, removed)
     }
 
@@ -163,6 +178,8 @@ public actor Cleaner {
     /// Runs a previously built plan. In dry-run mode it reports what would happen and touches nothing.
     public func execute(_ plan: CleanPlan, dryRun: Bool,
                         onEvent: (@Sendable (CleanEvent) -> Void)? = nil) async -> CleanReport {
+        let authorized = issuedPlans[plan.token] == plan
+        if !dryRun { issuedPlans.removeValue(forKey: plan.token) }
         let started = clock.now
         let freeBefore = try? disk?.current().availableBytes
         var results: [ItemResult] = []
@@ -171,7 +188,9 @@ public actor Cleaner {
         for item in plan.items {
             onEvent?(.started(item))
             let result: ItemResult
-            if let refusal = item.refusal {
+            if !authorized {
+                result = makeResult(item, .refused("Unknown or already executed plan"), reclaimed: 0, paths: [])
+            } else if let refusal = item.refusal {
                 result = makeResult(item, .refused(refusal), reclaimed: 0, paths: [])
             } else if Task.isCancelled {
                 result = makeResult(item, .skipped("Cancelled"), reclaimed: 0, paths: [])

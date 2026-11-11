@@ -116,7 +116,10 @@ public actor ProjectArtifactScanner {
                      onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async -> [ProjectArtifact] {
         let fs = self.fs
         var hits: [(URL, ArtifactKind, URL)] = []   // artifact, kind, root it was found under
-        for root in config.roots where fs.isDirectory(root) {
+        for root in config.roots.prefix(64) where fs.isDirectory(root) && !fs.isSymlink(root) && root.path != "/" {
+            // Home and filesystem roots are never useful project scopes.
+            guard fs.exists(root.appendingPathComponent("Library")) == false ||
+                  fs.exists(root.appendingPathComponent("Documents")) == false else { continue }
             for (url, kind) in Self.discover(in: root, fs: fs, maxDepth: config.maxDepth) {
                 hits.append((url, kind, root))
             }
@@ -151,7 +154,7 @@ public actor ProjectArtifactScanner {
                 next += 1
                 group.addTask { (url.path, fs.allocatedSize(of: url)) }
             }
-            for _ in 0..<min(config.maxConcurrentSizing, pending.count) { addNext() }
+            for _ in 0..<min(max(1, min(16, config.maxConcurrentSizing)), pending.count) { addNext() }
             while let (path, size) = await group.next() {
                 sized[path] = size.bytes
                 if size.hadPermissionErrors { denied.insert(path) }
@@ -184,8 +187,10 @@ public actor ProjectArtifactScanner {
     static func discover(in root: URL, fs: FileSystem, maxDepth: Int) -> [(URL, ArtifactKind)] {
         var found: [(URL, ArtifactKind)] = []
         var stack: [(URL, Int)] = [(root, 0)]
+        var visited = 0
         while let (directory, depth) = stack.popLast() {
-            if Task.isCancelled { break }
+            if Task.isCancelled || visited >= 10_000 { break }
+            visited += 1
             guard let entries = try? fs.listDirectory(directory) else { continue }
             let siblings = Set(entries.map(\.name))
             for entry in entries where entry.isDirectory && !entry.isSymlink {
@@ -195,7 +200,7 @@ public actor ProjectArtifactScanner {
                 }
                 // Other hidden folders (.git, .cache, .idea) are never project source.
                 if entry.name.hasPrefix(".") { continue }
-                if depth + 1 < maxDepth { stack.append((entry.url, depth + 1)) }
+                if depth + 1 < min(32, max(0, maxDepth)), stack.count + visited < 10_000 { stack.append((entry.url, depth + 1)) }
             }
         }
         return found

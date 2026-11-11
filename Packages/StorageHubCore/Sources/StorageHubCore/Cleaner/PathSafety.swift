@@ -1,6 +1,7 @@
 import Foundation
 
 public enum PathSafetyError: Error, Equatable, CustomStringConvertible {
+    case invalidPath
     case emptyPath
     case relativePath
     case outsideAllowedRoots
@@ -9,6 +10,7 @@ public enum PathSafetyError: Error, Equatable, CustomStringConvertible {
 
     public var description: String {
         switch self {
+        case .invalidPath: "Malformed path"
         case .emptyPath: "Empty path"
         case .relativePath: "Path is not absolute"
         case .outsideAllowedRoots: "Path is outside the home folder and the allowed roots"
@@ -45,11 +47,24 @@ public struct PathSafety: Sendable {
 
     /// Returns the canonical (symlink-resolved) URL when the path is safe to delete.
     public func validate(path: String) throws -> URL {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { throw PathSafetyError.emptyPath }
+        if path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PathSafetyError.emptyPath }
+        guard path.hasPrefix("/") else { throw PathSafetyError.relativePath }
+        guard !path.utf8.contains(0), path.utf8.count < 4096,
+              !path.split(separator: "/").contains(".."),
+              path.split(separator: "/").allSatisfy({ $0.utf8.count <= 255 }) else {
+            throw PathSafetyError.invalidPath
+        }
+        let trimmed = path
+        if trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PathSafetyError.emptyPath }
         guard trimmed.hasPrefix("/") else { throw PathSafetyError.relativePath }
 
         let lexical = URL(fileURLWithPath: trimmed).standardizedFileURL
+        // Check every component: Foundation resolution of a missing leaf may leave a symlink parent unresolved.
+        var ancestor = lexical
+        while let root = containing(Self.components(ancestor.path)), Self.components(ancestor.path).count > root.count {
+            if fs.isSymlink(ancestor) { throw PathSafetyError.symlinkEscapesAllowedRoots }
+            ancestor.deleteLastPathComponent()
+        }
         let resolved = fs.resolvingSymlinks(lexical)
         let lexicalParts = Self.components(lexical.path)
         let resolvedParts = Self.components(resolved.path)
@@ -95,6 +110,6 @@ public struct PathSafety: Sendable {
     }
 
     private static func components(_ path: String) -> [String] {
-        path.split(separator: "/").map(String.init)
+        path.precomposedStringWithCanonicalMapping.split(separator: "/").map(String.init)
     }
 }

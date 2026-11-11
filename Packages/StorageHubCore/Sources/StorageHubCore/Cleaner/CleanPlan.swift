@@ -74,6 +74,7 @@ public struct CleanPlanItem: Identifiable, Sendable, Equatable {
 }
 
 public struct CleanPlan: Sendable, Equatable {
+    let token = UUID()
     public let items: [CleanPlanItem]
     public let createdAt: Date
     /// Items dropped because another selected item already covers the same path.

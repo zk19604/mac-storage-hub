@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct CleanLogEntry: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
@@ -28,8 +29,12 @@ public struct CleanLogEntry: Codable, Sendable, Identifiable, Equatable {
 /// Append-only JSONL log of every clean action. One line per item.
 public actor CleanLog {
     private let url: URL
+    private let storage: CleanLogStorage
 
-    public init(url: URL) { self.url = url }
+    public init(url: URL, storage: CleanLogStorage = LocalCleanLogStorage()) {
+        self.url = url
+        self.storage = storage
+    }
 
     public func append(_ entries: [CleanLogEntry]) throws {
         guard !entries.isEmpty else { return }
@@ -41,28 +46,91 @@ public actor CleanLog {
             blob.append(try encoder.encode(entry))
             blob.append(0x0A)
         }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: blob)
+        try storage.append(blob, to: url)
     }
 
-    /// Newest first. Lines that fail to decode are skipped rather than hiding the rest of the history.
+    /// Newest first. A malformed/truncated record does not hide earlier history.
     public func read() -> [CleanLogEntry] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
+        guard let data = try? storage.read(url) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return data.split(separator: 0x0A)
-            .compactMap { try? decoder.decode(CleanLogEntry.self, from: Data($0)) }
-            .reversed()
+        return data.split(separator: 0x0A).compactMap {
+            try? decoder.decode(CleanLogEntry.self, from: Data($0))
+        }.reversed()
     }
 
     /// Bytes removed by successful actions. Includes Trash moves, which free space only once the Trash is emptied.
     public func totalReclaimed() -> Int64 {
-        read().filter(\.success).reduce(0) { $0 + $1.bytesReclaimed }
+        read().filter(\.success).reduce(0) { total, entry in
+            let (sum, overflow) = total.addingReportingOverflow(max(0, entry.bytesReclaimed))
+            return overflow ? Int64.max : sum
+        }
+    }
+}
+
+/// Filesystem boundary for the audit log. Locks span distinct CleanLog instances and processes.
+public protocol CleanLogStorage: Sendable {
+    func append(_ data: Data, to url: URL) throws
+    func read(_ url: URL) throws -> Data
+}
+
+public struct LocalCleanLogStorage: CleanLogStorage {
+    public init() {}
+    private func openLog(_ url: URL, writing: Bool) throws -> Int32 {
+        if writing {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        let fd = open(url.path, (writing ? O_RDWR | O_CREAT | O_APPEND : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1,
+              info.st_uid == getuid(), flock(fd, writing ? LOCK_EX : LOCK_SH) == 0 else {
+            close(fd); throw POSIXError(.EPERM)
+        }
+        if writing && fchmod(fd, 0o600) != 0 { close(fd); throw POSIXError(.EPERM) }
+        return fd
+    }
+
+    public func append(_ data: Data, to url: URL) throws {
+        guard data.count <= 16_777_216 else { throw POSIXError(.EFBIG) }
+        let fd = try openLog(url, writing: true)
+        defer { flock(fd, LOCK_UN); close(fd) }
+        // A crash may have left a partial last line. Terminate it before adding a new record.
+        var info = stat(), last: UInt8 = 10
+        guard fstat(fd, &info) == 0 else { throw POSIXError(.EIO) }
+        if info.st_size > 0 {
+            guard pread(fd, &last, 1, info.st_size - 1) == 1 else { throw POSIXError(.EIO) }
+        }
+        var blob = Data()
+        if last != 10 { blob.append(10) }
+        blob.append(data)
+        try blob.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let count = Darwin.write(fd, base.advanced(by: offset), buffer.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw POSIXError(.EIO) }
+                offset += count
+            }
+        }
+        guard fsync(fd) == 0 else { throw POSIXError(.EIO) }
+    }
+
+    public func read(_ url: URL) throws -> Data {
+        let fd = try openLog(url, writing: false)
+        defer { flock(fd, LOCK_UN); close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_size <= 16_777_216 else { throw POSIXError(.EFBIG) }
+        var result = Data(), buffer = [UInt8](repeating: 0, count: 16384)
+        while result.count <= 16_777_216 {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw POSIXError(.EIO) }
+            if count == 0 { return result }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        throw POSIXError(.EFBIG)
     }
 }

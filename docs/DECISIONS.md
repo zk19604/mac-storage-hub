@@ -41,3 +41,12 @@ Decision: `~/Library/Caches/*` entries are built at scan time as `user_library_c
 ## 013 - Project artifacts are never pre-selected
 Context: the brief said stale artifacts are shown first but only active ones are "not pre-selected". Decision: all artifacts are review tier and opt-in; "Select all stale" is one click. Artifacts under 512 KB are hidden to avoid one row per tiny `__pycache__`.
 
+
+## 024 - Scan caches cannot authorize removal
+Context: JSON scan snapshots are editable and include paths. Decision: target path actions derive from registry detection, plans are held by the Cleaner and consumed before any suspension, and the app refreshes live targets/artifacts before preview. Consequence: cached paths and unknown or replayed plans cannot authorize filesystem actions; a fresh preview is required after execution.
+
+## 025 - Bounded tools without shell startup or environment inheritance
+Context: PATH lookup through a login shell executed startup files, unlimited pipe reads exhausted memory, and terminating only a parent left descendants alive. Decision: posix_spawn with a new process group, fixed installation directories, an explicit PATH/LANG/LC_ALL environment, 1 MiB per stream, and a finite deadline. Consequence: nvm/asdf-only tools and custom environment-based configuration are unavailable; missing tools fail softly. Trusted installation directories remain a local trust boundary.
+
+## 026 - Private, locked JSONL audit log
+Decision: inject CleanLogStorage; local storage uses no-follow opens, regular-file/single-link/owner checks, 0600 mode, flock across instances, fsync, and a 16 MiB read limit. A partial final line is terminated before append. Consequence: log write failures must be reported; oversized history is unavailable until archived by the user. Logs intentionally contain exact local cleanup paths and never leave the machine.

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct CommandSpec: Sendable, Hashable {
     public var executable: String
@@ -43,134 +44,113 @@ public protocol ProcessRunner: Sendable {
     func run(_ spec: CommandSpec) async -> CommandResult
 }
 
-/// Runs real processes. GUI apps don't inherit the shell PATH, so executables are resolved
-/// against a fixed list of common tool locations, then via a login shell as a fallback.
+/// Resolves tools only in explicit installation directories. Never consults inherited PATH or a shell.
 public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
     private let searchDirectories: [String]
-    private let lock = NSLock()
-    private var resolved: [String: String?] = [:]
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        let h = home.path
-        let inherited = (ProcessInfo.processInfo.environment["PATH"] ?? "")
-            .split(separator: ":").map(String.init)
-        var dirs = [
-            "/opt/homebrew/bin", "/usr/local/bin", "\(h)/.cargo/bin", "\(h)/.bun/bin",
-            "\(h)/.local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
-        ]
-        for dir in inherited where !dirs.contains(dir) { dirs.append(dir) }
-        searchDirectories = dirs
+        searchDirectories = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin",
+                             home.path + "/.cargo/bin", home.path + "/.bun/bin", home.path + "/.local/bin"]
+    }
+
+    func resolve(_ name: String) -> String? {
+        guard !name.isEmpty, !name.utf8.contains(0) else { return nil }
+        if name.contains("/") {
+            guard name.hasPrefix("/"), !name.split(separator: "/").contains(".."),
+                  searchDirectories.contains((name as NSString).deletingLastPathComponent) else { return nil }
+            return FileManager.default.isExecutableFile(atPath: name) ? name : nil
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._+-"))
+        guard name.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return searchDirectories.map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     public func run(_ spec: CommandSpec) async -> CommandResult {
-        guard let executable = resolve(spec.executable) else {
-            return CommandResult(status: .notInstalled)
+        guard spec.timeout.isFinite, spec.timeout > 0, spec.timeout <= 3600,
+              spec.arguments.count <= 4096,
+              spec.arguments.allSatisfy({ !$0.utf8.contains(0) && $0.utf8.count <= 131072 }) else {
+            return CommandResult(status: .failedToLaunch("Invalid command limits"))
         }
-        // Tools like npm are shebang scripts that need `node` on PATH, which may live beside them.
-        var dirs = searchDirectories
-        let toolDir = (executable as NSString).deletingLastPathComponent
-        if !dirs.contains(toolDir) { dirs.insert(toolDir, at: 0) }
-        let path = dirs.joined(separator: ":")
-
+        guard let executable = resolve(spec.executable) else { return CommandResult(status: .notInstalled) }
+        let path = searchDirectories.joined(separator: ":")
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Self.execute(
-                    executable: executable, arguments: spec.arguments,
-                    timeout: spec.timeout, path: path
-                ))
+                continuation.resume(returning: Self.execute(executable, spec: spec, path: path))
             }
         }
     }
 
-    // MARK: - Resolution
-
-    func resolve(_ name: String) -> String? {
-        if name.contains("/") {
-            return FileManager.default.isExecutableFile(atPath: name) ? name : nil
+    private static func execute(_ executable: String, spec: CommandSpec, path: String) -> CommandResult {
+        // posix_spawn creates the process group before exec; a timeout can kill descendants even when
+        // the original tool has already exited and a descendant still holds a pipe open.
+        var outFD: [Int32] = [-1, -1], errFD: [Int32] = [-1, -1]
+        guard pipe(&outFD) == 0 else { return CommandResult(status: .failedToLaunch("Pipe failed")) }
+        guard pipe(&errFD) == 0 else {
+            close(outFD[0]); close(outFD[1])
+            return CommandResult(status: .failedToLaunch("Pipe failed"))
         }
-        lock.lock()
-        if let cached = resolved[name] { lock.unlock(); return cached }
-        lock.unlock()
-
-        var found = searchDirectories
-            .map { "\($0)/\(name)" }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-        if found == nil { found = loginShellLookup(name) }
-
-        lock.lock()
-        resolved[name] = found
-        lock.unlock()
-        return found
-    }
-
-    /// Picks up tools installed by nvm, asdf, etc. that only exist on the user's shell PATH.
-    private func loginShellLookup(_ name: String) -> String? {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._+-"))
-        guard name.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
-        let result = Self.execute(
-            executable: "/bin/zsh", arguments: ["-ilc", "command -v \(name)"],
-            timeout: 5, path: searchDirectories.joined(separator: ":")
-        )
-        guard result.succeeded else { return nil }
-        let line = result.stdout.split(separator: "\n").last.map(String.init)?
-            .trimmingCharacters(in: .whitespaces)
-        guard let line, line.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: line) else { return nil }
-        return line
-    }
-
-    // MARK: - Execution
-
-    private final class Box: @unchecked Sendable {
-        private let lock = NSLock()
-        private var _timedOut = false
-        private var _out = Data()
-        private var _err = Data()
-        func markTimedOut() { lock.lock(); _timedOut = true; lock.unlock() }
-        var timedOut: Bool { lock.lock(); defer { lock.unlock() }; return _timedOut }
-        func setOut(_ d: Data) { lock.lock(); _out = d; lock.unlock() }
-        func setErr(_ d: Data) { lock.lock(); _err = d; lock.unlock() }
-        var out: Data { lock.lock(); defer { lock.unlock() }; return _out }
-        var err: Data { lock.lock(); defer { lock.unlock() }; return _err }
-    }
-
-    private static func execute(executable: String, arguments: [String], timeout: TimeInterval, path: String) -> CommandResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = path
-        process.environment = env
-        process.standardInput = FileHandle.nullDevice
-        let outPipe = Pipe(), errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-
-        do { try process.run() } catch {
-            return CommandResult(status: .failedToLaunch(error.localizedDescription))
+        defer { for fd in outFD + errFD { close(fd) } }
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else {
+            return CommandResult(status: .failedToLaunch("Spawn actions failed"))
         }
-
-        let box = Box()
-        let readers = DispatchGroup()
-        for (pipe, isStdout) in [(outPipe, true), (errPipe, false)] {
-            readers.enter()
-            DispatchQueue.global().async {
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                if isStdout { box.setOut(data) } else { box.setErr(data) }
-                readers.leave()
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawnattr_init(&attributes) == 0 else {
+            return CommandResult(status: .failedToLaunch("Spawn attributes failed"))
+        }
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, outFD[1], 1)
+        posix_spawn_file_actions_adddup2(&actions, errFD[1], 2)
+        for fd in outFD + errFD { posix_spawn_file_actions_addclose(&actions, fd) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawnattr_setpgroup(&attributes, 0)
+        let argv = ([executable] + spec.arguments).map { strdup($0) } + [nil]
+        // No DYLD_*, shell startup variables, language loaders, credentials, or cache overrides.
+        let env = ["PATH=" + path, "LANG=C", "LC_ALL=C"].map { strdup($0) } + [nil]
+        defer { for value in argv + env { if let value { free(value) } } }
+        var pid: pid_t = 0
+        let error = argv.withUnsafeBufferPointer { args in
+            env.withUnsafeBufferPointer { environment in
+                posix_spawn(&pid, executable, &actions, &attributes,
+                            UnsafeMutablePointer(mutating: args.baseAddress!),
+                            UnsafeMutablePointer(mutating: environment.baseAddress!))
             }
         }
-        let killer = DispatchWorkItem {
-            box.markTimedOut()
-            process.terminate()
+        guard error == 0 else { return CommandResult(status: .failedToLaunch("Spawn failed (\(error))")) }
+        close(outFD[1]); outFD[1] = -1
+        close(errFD[1]); errFD[1] = -1
+        for fd in [outFD[0], errFD[0]] { _ = fcntl(fd, F_SETFL, O_NONBLOCK) }
+        var out = Data(), err = Data()
+        var openStreams = Set([outFD[0], errFD[0]])
+        var buffer = [UInt8](repeating: 0, count: 16384)
+        var status: Int32 = 0
+        var exited = false, timedOut = false
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(spec.timeout * 1_000_000_000)
+        while !exited || !openStreams.isEmpty {
+            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                timedOut = true
+                kill(-pid, SIGKILL)
+                if !exited { while waitpid(pid, &status, 0) < 0 && errno == EINTR {} }
+                break
+            }
+            for fd in Array(openStreams) {
+                let count = read(fd, &buffer, buffer.count)
+                if count > 0 {
+                    let remaining = 1_048_576 - (fd == outFD[0] ? out.count : err.count)
+                    if remaining > 0 {
+                        let data = buffer.prefix(min(count, remaining))
+                        if fd == outFD[0] { out.append(contentsOf: data) } else { err.append(contentsOf: data) }
+                    }
+                } else if count == 0 || (errno != EAGAIN && errno != EINTR) { openStreams.remove(fd) }
+            }
+            if !exited { exited = waitpid(pid, &status, WNOHANG) == pid }
+            var pollFDs = openStreams.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+            _ = poll(&pollFDs, nfds_t(pollFDs.count), 5)
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-        process.waitUntilExit()
-        killer.cancel()
-        readers.wait()
-
-        let stdout = String(decoding: box.out, as: UTF8.self)
-        let stderr = String(decoding: box.err, as: UTF8.self)
-        if box.timedOut { return CommandResult(status: .timedOut, stdout: stdout, stderr: stderr) }
-        return CommandResult(status: .exited(process.terminationStatus), stdout: stdout, stderr: stderr)
+        let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        return CommandResult(status: timedOut ? .timedOut : .exited(code),
+                             stdout: String(decoding: out, as: UTF8.self), stderr: String(decoding: err, as: UTF8.self))
     }
 }

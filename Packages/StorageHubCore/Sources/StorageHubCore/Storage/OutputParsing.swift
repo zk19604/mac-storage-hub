@@ -9,6 +9,7 @@ public struct ParsedOutput: Sendable, Equatable {
 extension OutputParser {
     /// Returns nil when the output isn't in the expected shape.
     public func parse(_ stdout: String) -> ParsedOutput? {
+        guard stdout.utf8.count <= 1_048_576 else { return nil }
         switch self {
         case .firstLinePath:
             guard let line = stdout.split(whereSeparator: \.isNewline)
@@ -42,6 +43,7 @@ extension OutputParser {
 public enum DockerDF {
     /// Parses `docker system df --format '{{json .}}'` (one JSON object per line).
     public static func reclaimable(_ resource: DockerResource, from output: String) -> ParsedOutput? {
+        guard output.utf8.count <= 1_048_576 else { return nil }
         var found: ParsedOutput?
         for line in output.split(whereSeparator: \.isNewline) {
             guard let data = line.data(using: .utf8),
@@ -65,7 +67,9 @@ public enum DockerDF {
         ]
         for (suffix, factor) in units where token.hasSuffix(suffix) {
             guard let value = Double(token.dropLast(suffix.count)) else { return nil }
-            return Int64(value * factor)
+            let bytes = value * factor
+            guard bytes.isFinite, bytes >= 0, bytes < Double(Int64.max) else { return nil }
+            return Int64(bytes)
         }
         return nil
     }
