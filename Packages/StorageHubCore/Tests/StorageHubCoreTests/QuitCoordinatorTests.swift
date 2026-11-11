@@ -37,7 +37,7 @@ struct QuitTestClock: WallClock { var now: Date { t0 } }
 func slack(pid: Int32? = 10) -> ProcessGroup {
     ProcessGroup(id: "/applications/slack.app", kind: .app, displayName: "Slack", bundleID: "com.tinyspeck.slackmacgap",
                  bundlePath: "/Applications/Slack.app", appPID: pid, launchDate: t0, footprintBytes: 1_800 * mb,
-                 cpuPercent: 0, processes: [], startDate: t0, lastFrontmost: nil, isRegularApp: true, isFrontmost: false)
+                 cpuPercent: 0, processes: [entry(pid ?? 10, path: "/Applications/Slack.app/Contents/MacOS/Slack")], startDate: t0, lastFrontmost: nil, isRegularApp: true, isFrontmost: false)
 }
 
 private struct Rig {

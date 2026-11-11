@@ -96,6 +96,7 @@ public actor ProcessMonitor {
         /// A group unseen for longer than this starts a fresh observation (app relaunched, Mac slept).
         public var continuityGap: TimeInterval = 600
         public var topGroupCount = 10
+        public var maximumTrackedGroups = 512
 
         public init() {}
     }
@@ -114,6 +115,7 @@ public actor ProcessMonitor {
     private let memory: SystemMemoryReader
     private let activity: AppActivityProvider
     private let config: Configuration
+    private let clock: ProcessTimeSource
 
     private var previousCPU: [ProcessKey: UInt64] = [:]
     private var previousMonotonic: UInt64?
@@ -126,11 +128,17 @@ public actor ProcessMonitor {
     public private(set) var latest: ProcessSnapshot?
 
     public init(sampler: ProcessSampler, memory: SystemMemoryReader, activity: AppActivityProvider,
-                configuration: Configuration = .init()) {
+                configuration: Configuration = .init(), clock: ProcessTimeSource = SystemProcessTime()) {
+        self.clock = clock
         self.sampler = sampler
         self.memory = memory
         self.activity = activity
-        config = configuration
+        var bounded = configuration
+        bounded.maximumTrackedGroups = min(2048, max(1, configuration.maximumTrackedGroups))
+        bounded.topGroupCount = min(100, max(0, configuration.topGroupCount))
+        bounded.recentWindow = configuration.recentWindow.isFinite ? max(1, configuration.recentWindow) : 300
+        bounded.continuityGap = configuration.continuityGap.isFinite ? max(1, configuration.continuityGap) : 600
+        config = bounded
         used = RollingWindow(duration: configuration.window, bucketWidth: configuration.bucketWidth)
         app = used
         wired = used
@@ -139,7 +147,7 @@ public actor ProcessMonitor {
 
     @discardableResult
     public func sample() -> ProcessSnapshot {
-        let began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let began = clock.monotonicNanos
         let raw = sampler.sample()
         let apps = activity.runningApps()
         let system = memory.read()
@@ -155,26 +163,26 @@ public actor ProcessMonitor {
         let snapshot = ProcessSnapshot(
             date: raw.date, groups: groups, memory: system, processCount: raw.processes.count,
             inaccessibleCount: raw.inaccessibleCount,
-            sampleCostNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began)
+            sampleCostNanos: clock.monotonicNanos >= began ? clock.monotonicNanos - began : 0)
         latest = snapshot
         return snapshot
     }
 
     public func stats() -> MemoryStats {
         let points = used.buckets.indices.map { i in
-            MemoryPoint(date: used.buckets[i].start, usedBytes: UInt64(used.buckets[i].mean),
-                        appBytes: UInt64(app.buckets[safe: i]?.mean ?? 0),
-                        wiredBytes: UInt64(wired.buckets[safe: i]?.mean ?? 0),
-                        compressedBytes: UInt64(compressed.buckets[safe: i]?.mean ?? 0))
+            MemoryPoint(date: used.buckets[i].start, usedBytes: ProcessNumbers.bytes(used.buckets[i].mean),
+                        appBytes: ProcessNumbers.bytes(app.buckets[safe: i]?.mean ?? 0),
+                        wiredBytes: ProcessNumbers.bytes(wired.buckets[safe: i]?.mean ?? 0),
+                        compressedBytes: ProcessNumbers.bytes(compressed.buckets[safe: i]?.mean ?? 0))
         }
         let top = tracks.map { id, track in
             GroupMemoryStat(id: id, displayName: track.displayName, bundleID: track.bundleID,
-                            avgFootprintBytes: UInt64(track.footprint.average), peakFootprintBytes: UInt64(track.footprint.peak))
+                            avgFootprintBytes: ProcessNumbers.bytes(track.footprint.average), peakFootprintBytes: ProcessNumbers.bytes(track.footprint.peak))
         }
         .sorted { $0.avgFootprintBytes != $1.avgFootprintBytes ? $0.avgFootprintBytes > $1.avgFootprintBytes : $0.id < $1.id }
         return MemoryStats(
             windowStart: used.buckets.first?.start, windowEnd: latest?.date, totalBytes: totalBytes,
-            avgUsedBytes: UInt64(used.average), peakUsedBytes: UInt64(used.peak),
+            avgUsedBytes: ProcessNumbers.bytes(used.average), peakUsedBytes: ProcessNumbers.bytes(used.peak),
             timeline: points, topGroups: Array(top.prefix(config.topGroupCount)))
     }
 
@@ -221,11 +229,11 @@ public actor ProcessMonitor {
         track.displayName = group.displayName
         track.bundleID = group.bundleID ?? track.bundleID
         track.backgroundSince = group.isFrontmost ? nil : (track.backgroundSince ?? date)
-        tracks[group.id] = track
+        if tracks[group.id] != nil || tracks.count < config.maximumTrackedGroups { tracks[group.id] = track }
 
         return GroupStats(
-            avgFootprintBytes: UInt64(track.footprint.average),
-            peakFootprintBytes: UInt64(track.footprint.peak),
+            avgFootprintBytes: ProcessNumbers.bytes(track.footprint.average),
+            peakFootprintBytes: ProcessNumbers.bytes(track.footprint.peak),
             recentCPUPercent: track.cpu.average(since: date.addingTimeInterval(-config.recentWindow)),
             observedSeconds: date.timeIntervalSince(track.firstSeen),
             backgroundSeconds: track.backgroundSince.map { date.timeIntervalSince($0) } ?? 0)

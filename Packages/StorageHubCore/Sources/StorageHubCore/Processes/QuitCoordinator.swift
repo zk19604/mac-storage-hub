@@ -7,8 +7,11 @@ public struct AppIdentity: Codable, Sendable, Hashable {
     public let bundleID: String?
     public let launchDate: Date?
     public let name: String
+    public let processKey: ProcessKey?
+    public let bundlePath: String?
 
-    public init(pid: Int32, bundleID: String?, launchDate: Date?, name: String) {
+    public init(pid: Int32, bundleID: String?, launchDate: Date?, name: String, processKey: ProcessKey? = nil, bundlePath: String? = nil) {
+        self.processKey = processKey; self.bundlePath = bundlePath
         self.pid = pid
         self.bundleID = bundleID
         self.launchDate = launchDate
@@ -55,75 +58,113 @@ public actor QuitCoordinator {
     private let gracePeriod: TimeInterval
     private let pollInterval: TimeInterval
     private let sleep: Sleeper
-    private var outstanding: Set<UUID> = []
+    private var outstanding: [UUID: PendingForceQuit] = [:]
+    private var inFlight = Set<Int32>()
+    private let selfBundleID: String?
 
     public init(terminator: AppTerminator, log: ActionLog, clock: WallClock = SystemWallClock(),
-                gracePeriod: TimeInterval = 10, pollInterval: TimeInterval = 0.5,
+                gracePeriod: TimeInterval = 10, pollInterval: TimeInterval = 0.5, selfBundleID: String? = "com.storagehub.app",
                 sleep: @escaping Sleeper = { try? await Task.sleep(for: .seconds($0)) }) {
         self.terminator = terminator
         self.log = log
         self.clock = clock
-        self.gracePeriod = gracePeriod
-        self.pollInterval = max(0.05, pollInterval)
+        self.selfBundleID = selfBundleID
+        self.gracePeriod = gracePeriod.isFinite ? min(60, max(0, gracePeriod)) : 10
+        self.pollInterval = pollInterval.isFinite ? min(10, max(0.05, pollInterval)) : 0.5
         self.sleep = sleep
     }
 
     public static func identity(for group: ProcessGroup) -> AppIdentity? {
-        guard group.kind == .app, let pid = group.appPID else { return nil }
-        return AppIdentity(pid: pid, bundleID: group.bundleID, launchDate: group.launchDate, name: group.displayName)
+        guard group.kind == .app, let pid = group.appPID, pid > 0,
+              let key = group.processes.first(where: { $0.pid == pid })?.key, key.startTime > 0,
+              let id = group.bundleID, !id.isEmpty, id.utf8.count <= 255,
+              let launch = group.launchDate, ProcessNumbers.validDate(launch),
+              let path = group.bundlePath, ProcessPath.valid(path) else { return nil }
+        return AppIdentity(pid: pid, bundleID: id, launchDate: launch, name: group.displayName,
+                           processKey: key, bundlePath: path)
     }
 
-    /// Graceful quit, then wait up to the grace period. Never escalates by itself.
     public func quit(_ group: ProcessGroup) async -> QuitOutcome {
-        guard let app = Self.identity(for: group) else {
-            return .failed("\(group.displayName) isn't an app that can be asked to quit.")
+        guard let app = Self.identity(for: group), app.bundleID != selfBundleID,
+              !ProtectedApps.contains(bundleID: app.bundleID, path: app.bundlePath) else {
+            return .failed("The app identity is unavailable or protected. Refresh and try again.")
         }
+        guard inFlight.insert(app.pid).inserted else { return .failed("A quit request is already in progress.") }
+        defer { inFlight.remove(app.pid) }
+        outstanding = outstanding.filter { $0.value.app.pid != app.pid }
+        let actionID = UUID()
+        guard await record(.quit, app, group.footprintBytes, .pending, nil, id: actionID) else {
+            return .failed("Could not save the quit audit record. No quit request was sent.")
+        }
+        guard !Task.isCancelled else { return .failed("Quit cancelled before sending.") }
         guard await terminator.requestTerminate(app) else {
-            await record(.quit, app, group.footprintBytes, .notRunning, "No longer running, or the pid was reused.")
-            return .notRunning
+            return await finish(.notRunning, kind: .quit, app: app, bytes: group.footprintBytes,
+                                status: .notRunning, id: actionID)
         }
         var waited: TimeInterval = 0
         while waited < gracePeriod {
             await sleep(pollInterval)
+            guard !Task.isCancelled else {
+                return await finish(.failed("Stopped waiting for quit."), kind: .quit, app: app,
+                                    bytes: group.footprintBytes, status: .stillRunning, id: actionID)
+            }
             waited += pollInterval
             if !(await terminator.isRunning(app)) {
-                await record(.quit, app, group.footprintBytes, .succeeded, nil)
-                return .quit
+                return await finish(.quit, kind: .quit, app: app, bytes: group.footprintBytes,
+                                    status: .succeeded, id: actionID)
             }
         }
-        await record(.quit, app, group.footprintBytes, .stillRunning, "Still running after \(Int(gracePeriod)) s.")
+        guard await record(.quit, app, group.footprintBytes, .stillRunning, nil, id: actionID) else {
+            return .failed("Quit was sent, but its outcome could not be logged. Check the app before retrying.")
+        }
+        // Bound abandoned confirmations. A new request for a PID invalidates the older token.
+        if outstanding.count >= 128 { outstanding.removeAll() }
         let pending = PendingForceQuit(app: app, footprintBytes: group.footprintBytes)
-        outstanding.insert(pending.id)
+        outstanding[pending.id] = pending
         return .stillRunning(pending)
     }
 
-    /// Only after the user confirmed that unsaved work will be lost. Each token works once.
     public func forceQuit(_ pending: PendingForceQuit, confirmed: Bool = false) async -> QuitOutcome {
-        guard outstanding.remove(pending.id) != nil else {
+        guard confirmed else { return .failed("Confirm that unsaved work may be lost before force quitting.") }
+        guard outstanding.removeValue(forKey: pending.id) == pending else {
             return .failed("That force quit request has expired. Try quitting again.")
         }
-        guard await terminator.isRunning(pending.app) else {
-            await record(.forceQuit, pending.app, pending.footprintBytes, .notRunning, "Had already quit.")
-            return .notRunning
+        let app = pending.app
+        guard inFlight.insert(app.pid).inserted else { return .failed("A quit request is already in progress.") }
+        defer { inFlight.remove(app.pid) }
+        let actionID = UUID()
+        guard await record(.forceQuit, app, pending.footprintBytes, .pending, nil, id: actionID) else {
+            return .failed("Could not save the force quit audit record. No force quit request was sent.")
         }
-        guard await terminator.forceTerminate(pending.app) else {
-            await record(.forceQuit, pending.app, pending.footprintBytes, .failed, "Force quit was refused.")
-            return .failed("macOS refused to force quit \(pending.app.name).")
+        guard !Task.isCancelled, await terminator.isRunning(app) else {
+            return await finish(.notRunning, kind: .forceQuit, app: app, bytes: pending.footprintBytes,
+                                status: .notRunning, id: actionID)
         }
-        await record(.forceQuit, pending.app, pending.footprintBytes, .succeeded, nil)
-        return .quit
+        guard await terminator.forceTerminate(app) else {
+            return await finish(.failed("macOS refused the force quit request."), kind: .forceQuit, app: app,
+                                bytes: pending.footprintBytes, status: .failed, id: actionID)
+        }
+        return await finish(.quit, kind: .forceQuit, app: app, bytes: pending.footprintBytes,
+                            status: .succeeded, id: actionID)
     }
 
-    /// Drop a token when the user cancels the confirmation.
-    public func discard(_ pending: PendingForceQuit) {
-        outstanding.remove(pending.id)
+    public func discard(_ pending: PendingForceQuit) { outstanding.removeValue(forKey: pending.id) }
+
+    private func finish(_ outcome: QuitOutcome, kind: ActionKind, app: AppIdentity, bytes: UInt64,
+                        status: ActionOutcome, id: UUID) async -> QuitOutcome {
+        guard await record(kind, app, bytes, status, nil, id: id) else {
+            return .failed("The request was processed, but its outcome could not be logged. Check the app before retrying.")
+        }
+        return outcome
     }
 
     private func record(_ kind: ActionKind, _ app: AppIdentity, _ bytes: UInt64, _ outcome: ActionOutcome,
-                        _ detail: String?) async {
-        // A failed log write must not block the action itself; there's nowhere better to report it.
-        try? await log.append(ActionLogEntry(
-            timestamp: clock.now, kind: kind, name: app.name, bundleID: app.bundleID, pid: app.pid,
-            footprintBytes: bytes, outcome: outcome, detail: detail))
+                        _ detail: String?, id: UUID) async -> Bool {
+        do {
+            try await log.append(ActionLogEntry(id: id,
+                timestamp: clock.now, kind: kind, name: DisplayText.escaped(app.name), bundleID: app.bundleID, pid: app.pid,
+                footprintBytes: bytes, outcome: outcome, detail: detail))
+            return true
+        } catch { return false }
     }
 }

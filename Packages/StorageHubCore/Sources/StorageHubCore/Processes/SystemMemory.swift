@@ -17,7 +17,7 @@ public enum MemoryPressure: String, Codable, Sendable, CaseIterable, Comparable 
     }
 
     public static func < (a: Self, b: Self) -> Bool {
-        allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)!
+        (allCases.firstIndex(of: a) ?? 0) < (allCases.firstIndex(of: b) ?? 0)
     }
 }
 
@@ -48,8 +48,8 @@ public struct SystemMemorySnapshot: Codable, Sendable, Equatable {
         self.pressure = pressure
     }
 
-    /// Activity Monitor's "Memory Used": app + wired + compressed.
-    public var usedBytes: UInt64 { appBytes + wiredBytes + compressedBytes }
+    /// Activity Monitor's "Memory Used": app + ProcessNumbers.add(wired, compressed).
+    public var usedBytes: UInt64 { min(totalBytes, ProcessNumbers.add(ProcessNumbers.add(appBytes, wiredBytes), compressedBytes)) }
 
     public var usedFraction: Double {
         totalBytes > 0 ? min(1, Double(usedBytes) / Double(totalBytes)) : 0
@@ -61,12 +61,12 @@ public struct SystemMemorySnapshot: Codable, Sendable, Equatable {
                             swapUsed: UInt64 = 0, swapTotal: UInt64 = 0,
                             pressure: MemoryPressure = .normal) -> SystemMemorySnapshot {
         let anonymous = counts.internalPages > counts.purgeablePages ? counts.internalPages - counts.purgeablePages : 0
-        var app = anonymous * pageSize
-        let wired = counts.wiredPages * pageSize
-        let compressed = counts.compressorPages * pageSize
-        var cached = (counts.externalPages + counts.purgeablePages) * pageSize
+        var app = ProcessNumbers.multiply(anonymous, pageSize)
+        let wired = ProcessNumbers.multiply(counts.wiredPages, pageSize)
+        let compressed = ProcessNumbers.multiply(counts.compressorPages, pageSize)
+        var cached = ProcessNumbers.multiply(ProcessNumbers.add(counts.externalPages, counts.purgeablePages), pageSize)
         // Clamp so a racy read can never produce a used figure above physical memory.
-        let fixed = min(totalBytes, wired + compressed)
+        let fixed = min(totalBytes, ProcessNumbers.add(wired, compressed))
         app = min(app, totalBytes - fixed)
         cached = min(cached, totalBytes - fixed - app)
         let free = totalBytes - fixed - app - cached
@@ -115,6 +115,8 @@ public final class HostSystemMemory: SystemMemoryReader, @unchecked Sendable {
         pageSize = host_page_size(host, &page) == KERN_SUCCESS ? UInt64(page) : UInt64(getpagesize())
     }
 
+    deinit { mach_port_deallocate(mach_task_self_, host) }
+
     public func read() -> SystemMemorySnapshot? {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
@@ -152,8 +154,9 @@ public final class MemoryPressureObserver: @unchecked Sendable {
 
     public init(queue: DispatchQueue = .global(qos: .utility), onChange: @escaping @Sendable (MemoryPressure) -> Void) {
         source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
-        source.setEventHandler { [source] in
-            let event = source.data
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            let event = self.source.data
             let level: MemoryPressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
             onChange(level)
         }

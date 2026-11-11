@@ -30,9 +30,9 @@ Refused: empty or relative paths; anything outside the home folder and the expli
 Quitting is the other destructive action: unsaved work can be lost. Enforced in `QuitCoordinator`, not the UI.
 1. **Graceful first.** Quit sends `NSRunningApplication.terminate()`; the app may ask to save or refuse.
 2. **Force quit is never automatic.** It is offered only after a graceful quit is still running after 10 s, behind a confirmation that says unsaved work will be lost, with Cancel as the default button. `forceQuit` accepts only the one-time `PendingForceQuit` token that the timed-out `quit` returned.
-3. **Right process.** Before every action the adapter re-checks pid, bundle id and launch date; a recycled pid is refused.
+3. **Right process.** Before every action the adapter re-checks pid, the sampled Mach start stamp, bundle id, bundle path and exact launch date; missing identity or a recycled pid is refused. Core rejects duplicate PID actions before suspension.
 4. **Never suggested:** StorageHub itself, the frontmost app, non-GUI processes, session-critical apps (Finder, Dock, loginwindow, WindowServer, SystemUIServer, Control Center, ...), and anything on the user's never-suggest list. Suggestions are a heuristic and never act.
-5. **Logged.** Every quit and force quit, with its outcome, goes to `action-log.jsonl`.
+5. **Logged.** Every quit and force quit needs a durable pending record in `action-log.jsonl` before acting. A failed intent blocks the action; completion failure is shown to the user and preserves pending evidence. The private locked storage rejects symlink/hardlink aliases and bounds reads. Force quit also requires `confirmed: true`; a token alone is insufficient.
 
 ## Review checklist (Safety reviewer)
 - [ ] Preview shows exact paths and sizes

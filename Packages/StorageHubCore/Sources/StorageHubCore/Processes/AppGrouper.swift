@@ -129,10 +129,10 @@ public enum AppGrouper {
                 id: id, kind: bundlePath == nil ? .background : .app,
                 displayName: app?.name ?? fallbackName ?? executableLabel(processes[0]),
                 bundleID: app?.bundleID, bundlePath: bundlePath, appPID: app?.pid, launchDate: app?.launchDate,
-                footprintBytes: processes.reduce(0) { $0 + $1.footprintBytes },
-                cpuPercent: processes.reduce(0) { $0 + $1.cpuPercent },
+                footprintBytes: processes.reduce(0) { ProcessNumbers.add($0, $1.footprintBytes) },
+                cpuPercent: processes.reduce(0) { min(1_000_000, $0 + ($1.cpuPercent.isFinite ? max(0, $1.cpuPercent) : 0)) },
                 processes: sorted,
-                startDate: processes.map(\.startDate).min()!,
+                startDate: processes.map(\.startDate).filter(ProcessNumbers.validDate).min() ?? Date(timeIntervalSince1970: 0),
                 lastFrontmost: app?.lastActivated,
                 isRegularApp: app?.policy == .regular,
                 isFrontmost: app?.isFrontmost ?? false)
@@ -142,6 +142,7 @@ public enum AppGrouper {
 
     /// Every `.app` prefix of a path, outermost first.
     static func appBundles(in path: String) -> [String] {
+        guard ProcessPath.valid(path) else { return [] }
         var result: [String] = []
         var current = ""
         for component in path.split(separator: "/", omittingEmptySubsequences: true) {
@@ -174,7 +175,7 @@ public enum AppGrouper {
 
     /// APFS is usually case-insensitive and NSRunningApplication may report a trailing slash.
     static func normalize(_ path: String) -> String {
-        var p = path.lowercased()
+        var p = path.precomposedStringWithCanonicalMapping.lowercased()
         while p.count > 1, p.hasSuffix("/") { p.removeLast() }
         return p
     }

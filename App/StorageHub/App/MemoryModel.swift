@@ -44,7 +44,7 @@ final class MemoryModel {
         let activity = AppActivityMonitor()
         self.activity = activity
         monitor = ProcessMonitor(sampler: LibprocSampler(), memory: HostSystemMemory(), activity: activity)
-        coordinator = QuitCoordinator(terminator: activity, log: ActionLog(url: paths.actionLog))
+        coordinator = QuitCoordinator(terminator: activity, log: ActionLog(url: paths.actionLog), selfBundleID: Bundle.main.bundleIdentifier)
         pressure = HostSystemMemory.currentPressure()
         pressureObserver = MemoryPressureObserver { [weak self] level in
             Task { @MainActor in self?.pressure = level }
@@ -174,7 +174,7 @@ final class MemoryModel {
         guard case .stillRunning(let pending) = quitStates[groupID] else { return }
         quitStates[groupID] = .quitting
         Task {
-            handle(await coordinator.forceQuit(pending), for: groupID)
+            handle(await coordinator.forceQuit(pending, confirmed: true), for: groupID)
         }
     }
 

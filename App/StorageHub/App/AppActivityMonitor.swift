@@ -16,6 +16,7 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
     let trackingSince: Date
     private let lock = NSLock()
     private let defaults: UserDefaults
+    private let processAccess: LibprocAccess
     private var apps: [AppActivity] = []
     /// Keyed by bundle id. Updated when an app stops being frontmost: that is when it was last used.
     private var lastUsed: [String: Date]
@@ -23,7 +24,8 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
     private var observers: [NSObjectProtocol] = []
 
     @MainActor
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, processAccess: LibprocAccess = DarwinLibprocAccess()) {
+        self.processAccess = processAccess
         self.defaults = defaults
         let now = Date()
         if let saved = defaults.object(forKey: Key.trackingSince) as? Date {
@@ -99,24 +101,27 @@ final class AppActivityMonitor: AppActivityProvider, AppTerminator, @unchecked S
     // MARK: - AppTerminator
 
     func requestTerminate(_ app: AppIdentity) async -> Bool {
-        await MainActor.run { Self.matching(app)?.terminate() ?? false }
+        await MainActor.run { self.matching(app)?.terminate() ?? false }
     }
 
     func forceTerminate(_ app: AppIdentity) async -> Bool {
-        await MainActor.run { Self.matching(app)?.forceTerminate() ?? false }
+        await MainActor.run { self.matching(app)?.forceTerminate() ?? false }
     }
 
     func isRunning(_ app: AppIdentity) async -> Bool {
-        await MainActor.run { Self.matching(app) != nil }
+        await MainActor.run { self.matching(app) != nil }
     }
 
     /// The running app only if it is still the same instance: same pid, bundle id and launch date.
     @MainActor
-    private static func matching(_ identity: AppIdentity) -> NSRunningApplication? {
-        guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated else { return nil }
-        if let id = identity.bundleID, app.bundleIdentifier != id { return nil }
-        if let expected = identity.launchDate, let actual = app.launchDate,
-           abs(expected.timeIntervalSince(actual)) > 1 { return nil }
+    private func matching(_ identity: AppIdentity) -> NSRunningApplication? {
+        guard let key = identity.processKey, key.pid == identity.pid,
+              let expectedID = identity.bundleID, let expectedLaunch = identity.launchDate,
+              let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated,
+              app.bundleIdentifier == expectedID, app.launchDate == expectedLaunch,
+              let path = app.bundleURL?.path, let expectedPath = identity.bundlePath,
+              path.precomposedStringWithCanonicalMapping == expectedPath.precomposedStringWithCanonicalMapping,
+              processAccess.usage(identity.pid)?.startTime == key.startTime else { return nil }
         return app
     }
 }

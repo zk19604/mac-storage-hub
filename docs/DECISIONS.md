@@ -98,3 +98,14 @@ Decision: display control, formatting and bidi scalars as visible Unicode escape
 
 ## 032 - Correct inherited Phase 2 tests before hardening
 Context: Phase 2 arrived as uncommitted implementation and tests. The continuation preserves that baseline, then adds red gap tests. Some inherited assertions contradicted the phase spec: name-only protection, inferred idle time without activity, and live process enumeration in unit tests. Decision: canonical system-path fixtures replace name-only protection fixtures; unknown activity must return no suggestion. Live kernel assertions move intact to an explicitly invoked diagnostic executable outside the test target. Consequence: these corrections have their own commit; new security assertions are not weakened to pass.
+
+
+## 033 - Bind app termination to sampled identity and durable intent
+Context: NSRunningApplication launch dates alone leave ambiguity for missing dates and subsecond PID reuse; UI-only confirmation and duplicate guards are bypassable. Decision: carry ProcessKey plus exact bundle id/path/launch date into the adapter, re-read rusage immediately before termination, refuse missing identity, reserve each PID before suspension, and require both a one-use timeout token and explicit force confirmation. Reuse CleanLogStorage for 0600, no-follow, locked, fsynced pending/completion entries. Consequence: a logging failure can prevent quitting; incomplete completions remain visible as pending. macOS offers no atomic compare-identity-and-terminate API, so the final kernel scheduling race remains a documented limitation.
+
+## 034 - Bound monitoring inputs and fail closed on unknown activity
+Decision: libproc buffers cap at 65,536 PIDs and 4 × MAXPATHLEN path bytes, UTF-8 decoding is bounded and strict, and identity caches are replaced each sample. Pure grouping rejects malformed paths without filesystem calls. Numeric sums saturate; history defaults to 512 groups and at most 1,441 buckets per group. Unknown activity produces no suggestion. Protection requires a known system bundle id paired with its canonical installation path; display names never establish identity. Consequence: resource limits can omit processes/history under extreme churn; estimates remain advisory and cannot authorize a quit.
+
+
+## 035 - Bound concurrent audit-file opens
+Context: the inherited 50-writer log regression intermittently fails with EIO when run with the full suite; individual-file locks are acquired only after parent descriptors have been opened. Decision: serialize LocalCleanLogStorage operations within one process, retaining per-file flock for other processes. Consequence: concurrent bursts cannot multiply audit traversal descriptors; audit operations remain off the main actor. This shared storage change also protects Phase 2 action logs. The observed failure is reproduced; descriptor pressure is a plausible cause, not a verified kernel diagnosis.

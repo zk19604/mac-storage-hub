@@ -21,7 +21,7 @@ public struct QuitAdvisorConfig: Codable, Sendable, Equatable {
         "com.apple.WindowManager", "com.apple.controlcenter", "com.apple.notificationcenterui",
         "com.apple.Spotlight", "com.apple.coreservices.uiagent", "com.apple.TextInputMenuAgent",
     ]
-    public var protectedNames: Set<String> = ["WindowServer", "loginwindow", "Finder", "Dock", "SystemUIServer"]
+
 
     public init() {}
 }
@@ -66,17 +66,22 @@ public enum QuitAdvisor {
         if !group.isRegularApp { return .notRegularApp }
         if group.isFrontmost { return .frontmost }
         if let id = group.bundleID, id == context.selfBundleID { return .isSelf }
-        if let id = group.bundleID, config.protectedBundleIDs.contains(id) { return .protected }
-        if config.protectedNames.contains(group.displayName) { return .protected }
+        if ProtectedApps.contains(bundleID: group.bundleID, path: group.bundlePath) { return .protected }
         if context.neverSuggest.contains(group.bundleID ?? group.id) { return .userExcluded }
         return nil
     }
 
     public static func evaluate(_ group: ProcessGroup, context: QuitContext,
                                 config: QuitAdvisorConfig = .init()) -> QuitSuggestion? {
-        guard ineligibility(group, context: context, config: config) == nil else { return nil }
+        guard config.isValid, ProcessNumbers.validDate(context.now),
+              let lastUsed = group.lastFrontmost, ProcessNumbers.validDate(lastUsed), lastUsed <= context.now,
+              group.stats.recentCPUPercent.isFinite, group.stats.recentCPUPercent >= 0,
+              group.stats.observedSeconds.isFinite, group.stats.observedSeconds >= 0,
+              group.stats.backgroundSeconds.isFinite, group.stats.backgroundSeconds >= 0,
+              ineligibility(group, context: context, config: config) == nil else { return nil }
 
         let launched = group.launchDate ?? group.startDate
+        guard ProcessNumbers.validDate(launched), launched <= context.now else { return nil }
         let uptime = context.now.timeIntervalSince(launched)
         let idleSince = group.lastFrontmost ?? max(launched, context.trackingSince)
         let idle = context.now.timeIntervalSince(idleSince)
@@ -84,7 +89,7 @@ public enum QuitAdvisor {
         let idleIsLowerBound = group.lastFrontmost == nil && context.trackingSince > launched
         let footprint = group.footprintBytes
 
-        let isRunaway = group.stats.recentCPUPercent >= config.runawayCPUPercent
+        let isRunaway = group.stats.recentCPUPercent > config.runawayCPUPercent
             && group.stats.observedSeconds >= config.runawayDuration
             && group.stats.backgroundSeconds >= config.runawayDuration
 
@@ -100,7 +105,7 @@ public enum QuitAdvisor {
 
         var parts = [ByteFormat.memory(footprint)]
         if isRunaway {
-            parts.append("\(Int(group.stats.recentCPUPercent.rounded()))% CPU for \(DurationFormat.words(group.stats.backgroundSeconds)) in the background")
+            parts.append("\(Int(min(1_000_000, group.stats.recentCPUPercent).rounded()))% CPU for \(DurationFormat.words(group.stats.backgroundSeconds)) in the background")
         }
         if uptime >= (config.uptimeSteps.first ?? .infinity) {
             parts.append("open \(DurationFormat.words(uptime))")
@@ -119,5 +124,37 @@ public enum QuitAdvisor {
                                    config: QuitAdvisorConfig = .init()) -> [QuitSuggestion] {
         groups.compactMap { evaluate($0, context: context, config: config) }
             .sorted { $0.score != $1.score ? $0.score > $1.score : $0.reclaimableBytes > $1.reclaimableBytes }
+    }
+}
+
+
+extension QuitAdvisorConfig {
+    var isValid: Bool {
+        let times = idleSteps + uptimeSteps + [minimumIdle, lowCPUPercent, runawayCPUPercent, runawayDuration]
+        return times.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 315_360_000 } &&
+            minimumScore >= 0 && minimumScore <= 100 && memorySteps.count <= 32 &&
+            idleSteps.count <= 32 && uptimeSteps.count <= 32
+    }
+}
+
+/// Read-only system installations, matched by exact canonical path and bundle id together.
+/// Names are display data and confer no privilege. No symlink resolution is used for trust.
+public enum ProtectedApps {
+    private static let paths: [String: String] = [
+        "com.apple.finder": "/System/Library/CoreServices/Finder.app",
+        "com.apple.dock": "/System/Library/CoreServices/Dock.app",
+        "com.apple.loginwindow": "/System/Library/CoreServices/loginwindow.app",
+        "com.apple.systemuiserver": "/System/Library/CoreServices/SystemUIServer.app",
+        "com.apple.controlcenter": "/System/Library/CoreServices/ControlCenter.app",
+        "com.apple.notificationcenterui": "/System/Library/CoreServices/NotificationCenter.app",
+        "com.apple.Spotlight": "/System/Library/CoreServices/Spotlight.app",
+        "com.apple.WindowManager": "/System/Library/CoreServices/WindowManager.app",
+        "com.apple.coreservices.uiagent": "/System/Library/CoreServices/CoreServicesUIAgent.app",
+        "com.apple.TextInputMenuAgent": "/System/Library/CoreServices/TextInputMenuAgent.app",
+        "com.apple.WindowServer": "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+    ]
+    public static func contains(bundleID: String?, path: String?) -> Bool {
+        guard let bundleID, let path, ProcessPath.valid(path), let expected = paths[bundleID] else { return false }
+        return ProcessPath.normalized(path) == ProcessPath.normalized(expected)
     }
 }

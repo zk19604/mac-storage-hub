@@ -76,6 +76,8 @@ public protocol CleanLogStorage: Sendable {
 }
 
 public struct LocalCleanLogStorage: CleanLogStorage {
+    // Bound descriptors during concurrent audit bursts; flock still protects distinct processes.
+    private static let operationLock = NSLock()
     public init() {}
     private func openLog(_ url: URL, writing: Bool) throws -> Int32 {
         let parentFD = try SafeRemoval.directory(url.deletingLastPathComponent(), create: writing)
@@ -93,6 +95,10 @@ public struct LocalCleanLogStorage: CleanLogStorage {
     }
 
     public func append(_ data: Data, to url: URL) throws {
+        try Self.operationLock.withLock { try appendLocked(data, to: url) }
+    }
+
+    private func appendLocked(_ data: Data, to url: URL) throws {
         guard data.count <= 16_777_216 else { throw POSIXError(.EFBIG) }
         let fd = try openLog(url, writing: true)
         defer { flock(fd, LOCK_UN); close(fd) }
@@ -119,6 +125,10 @@ public struct LocalCleanLogStorage: CleanLogStorage {
     }
 
     public func read(_ url: URL) throws -> Data {
+        try Self.operationLock.withLock { try readLocked(url) }
+    }
+
+    private func readLocked(_ url: URL) throws -> Data {
         let fd = try openLog(url, writing: false)
         defer { flock(fd, LOCK_UN); close(fd) }
         var info = stat()

@@ -5,6 +5,7 @@ public enum ActionKind: String, Codable, Sendable {
 }
 
 public enum ActionOutcome: String, Codable, Sendable {
+    case pending
     case succeeded
     /// Graceful quit was sent but the app is still running (often a "save changes?" dialog).
     case stillRunning
@@ -43,8 +44,9 @@ public struct ActionLogEntry: Codable, Sendable, Identifiable, Equatable {
 /// Append-only JSONL, same format conventions as `CleanLog`.
 public actor ActionLog {
     private let url: URL
+    private let storage: CleanLogStorage
 
-    public init(url: URL, storage: CleanLogStorage = LocalCleanLogStorage()) { self.url = url }
+    public init(url: URL, storage: CleanLogStorage = LocalCleanLogStorage()) { self.url = url; self.storage = storage }
 
     public func append(_ entry: ActionLogEntry) throws {
         let encoder = JSONEncoder()
@@ -52,23 +54,17 @@ public actor ActionLog {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var line = try encoder.encode(entry)
         line.append(0x0A)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: line)
+        try storage.append(line, to: url)
     }
 
     /// Newest first; undecodable lines are skipped.
     public func read() -> [ActionLogEntry] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
+        guard let data = try? storage.read(url) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        var seen = Set<UUID>()
         return data.split(separator: 0x0A)
             .compactMap { try? decoder.decode(ActionLogEntry.self, from: Data($0)) }
-            .reversed()
+            .reversed().filter { seen.insert($0.id).inserted }
     }
 }
