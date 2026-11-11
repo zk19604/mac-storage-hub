@@ -7,10 +7,10 @@ private let day: TimeInterval = 86_400
 
 private func app(_ name: String = "Slack", bundleID: String? = "com.tinyspeck.slackmacgap", footprint: UInt64 = 1_843 * mb,
                  uptime: TimeInterval = 6 * day, idle: TimeInterval? = 2 * day, regular: Bool = true,
-                 frontmost: Bool = false, stats: GroupStats = GroupStats(observedSeconds: 600)) -> ProcessGroup {
+                 frontmost: Bool = false, path: String? = nil, stats: GroupStats = GroupStats(observedSeconds: 600)) -> ProcessGroup {
     ProcessGroup(
         id: "/applications/\(name.lowercased()).app", kind: .app, displayName: name, bundleID: bundleID,
-        bundlePath: "/Applications/\(name).app", appPID: 10, launchDate: t0.addingTimeInterval(-uptime),
+        bundlePath: path ?? "/Applications/\(name).app", appPID: 10, launchDate: t0.addingTimeInterval(-uptime),
         footprintBytes: footprint, cpuPercent: stats.recentCPUPercent, processes: [],
         startDate: t0.addingTimeInterval(-uptime), lastFrontmost: idle.map { t0.addingTimeInterval(-$0) },
         isRegularApp: regular, isFrontmost: frontmost, stats: stats)
@@ -41,9 +41,9 @@ struct QuitAdvisorTests {
         .init(label: "background helper", group: app(regular: false), expected: .notRegularApp),
         .init(label: "frontmost", group: app(frontmost: true), expected: .frontmost),
         .init(label: "StorageHub itself", group: app("StorageHub", bundleID: "com.storagehub.app"), expected: .isSelf),
-        .init(label: "Finder", group: app("Finder", bundleID: "com.apple.finder"), expected: .protected),
-        .init(label: "Dock by bundle id", group: app("Dock", bundleID: "com.apple.dock"), expected: .protected),
-        .init(label: "protected by name", group: app("WindowServer", bundleID: nil), expected: .protected),
+        .init(label: "Finder", group: app("Finder", bundleID: "com.apple.finder", path: "/System/Library/CoreServices/Finder.app"), expected: .protected),
+        .init(label: "Dock by bundle id", group: app("Dock", bundleID: "com.apple.dock", path: "/System/Library/CoreServices/Dock.app"), expected: .protected),
+        .init(label: "loginwindow by identity", group: app("loginwindow", bundleID: "com.apple.loginwindow", path: "/System/Library/CoreServices/loginwindow.app"), expected: .protected),
         .init(label: "never-suggest list", group: app("Never", bundleID: "com.never.me"), expected: .userExcluded),
     ]
 
@@ -115,16 +115,14 @@ struct QuitAdvisorTests {
         #expect(QuitAdvisor.evaluate(app(footprint: 6 * gb, idle: 10 * 60), context: context) == nil)
     }
 
-    @Test func unknownLastUseIsReportedAsALowerBound() throws {
+    @Test func unknownLastUseDoesNotAuthorizeSuggestion() {
         let ctx = QuitContext(now: t0, selfBundleID: nil, trackingSince: t0.addingTimeInterval(-day))
-        let s = try #require(QuitAdvisor.evaluate(app(idle: nil), context: ctx))
-        #expect(s.reason.hasSuffix("unused for 1 day+"))
+        #expect(QuitAdvisor.evaluate(app(idle: nil), context: ctx) == nil)
     }
 
-    @Test func neverActivatedSinceLaunchUsesLaunchDate() throws {
+    @Test func launchDateDoesNotProveLastUse() {
         let ctx = QuitContext(now: t0, selfBundleID: nil, trackingSince: t0.addingTimeInterval(-10 * day))
-        let s = try #require(QuitAdvisor.evaluate(app(uptime: 2 * day, idle: nil), context: ctx))
-        #expect(s.reason.hasSuffix("unused for 2 days"))
+        #expect(QuitAdvisor.evaluate(app(uptime: 2 * day, idle: nil), context: ctx) == nil)
     }
 
     // MARK: Runaway

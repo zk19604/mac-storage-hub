@@ -95,3 +95,6 @@ Decision: persist and fsync a pending audit entry before each action, then appen
 
 ## 031 - Escape untrusted UI labels without changing filesystem identities
 Decision: display control, formatting and bidi scalars as visible Unicode escapes, double literal backslashes, and bound display strings to 4096 UTF-8 bytes plus an ellipsis. Dynamic cache names containing control/bidi scalars are excluded. Destructive previews reset permanent confirmation for every plan identity. Consequence: filesystem operations use original URLs; very long display text is visibly shortened. Bulk child paths are individually rendered so each remains inspectable.
+
+## 032 - Correct inherited Phase 2 tests before hardening
+Context: Phase 2 arrived as uncommitted implementation and tests. The continuation preserves that baseline, then adds red gap tests. Some inherited assertions contradicted the phase spec: name-only protection, inferred idle time without activity, and live process enumeration in unit tests. Decision: canonical system-path fixtures replace name-only protection fixtures; unknown activity must return no suggestion. Live kernel assertions move intact to an explicitly invoked diagnostic executable outside the test target. Consequence: these corrections have their own commit; new security assertions are not weakened to pass.

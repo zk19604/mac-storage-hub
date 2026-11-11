@@ -230,33 +230,3 @@ struct SystemMemoryTests {
     }
 }
 
-/// Smoke tests against the real kernel. They only read this test process's own numbers and
-/// aggregate memory counters, never user data.
-struct LiveSamplerTests {
-    @Test func libprocSamplerSeesThisProcess() throws {
-        let s = LibprocSampler().sample()
-        let me = try #require(s.processes.first { $0.pid == getpid() })
-        #expect(me.footprintBytes > 0)
-        #expect(me.path != nil)
-        #expect(s.processes.count > 10)
-    }
-
-    @Test func libprocCPUTimeIsInNanoseconds() throws {
-        let sampler = LibprocSampler()
-        let before = try #require(sampler.sample().processes.first { $0.pid == getpid() }).cpuTimeNanos
-        let clockStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-        var x = 0.0
-        for i in 0..<5_000_000 { x += sin(Double(i)) }
-        #expect(x != 0.5)
-        let burned = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - clockStart
-        let after = try #require(sampler.sample().processes.first { $0.pid == getpid() }).cpuTimeNanos
-        // Other test threads also burn CPU, so only a lower bound holds. Raw ticks would be ~40x too small.
-        #expect(after - before >= burned / 2)
-    }
-
-    @Test func hostMemoryAddsUp() throws {
-        let m = try #require(HostSystemMemory().read())
-        #expect(m.totalBytes > 0)
-        #expect(m.appBytes + m.wiredBytes + m.compressedBytes + m.cachedFilesBytes + m.freeBytes == m.totalBytes)
-    }
-}
