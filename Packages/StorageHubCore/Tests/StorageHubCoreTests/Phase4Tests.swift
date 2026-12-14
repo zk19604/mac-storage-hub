@@ -463,3 +463,20 @@ struct HeuristicTests {
         #expect(f.subjectPath == evil) // identity untouched for Reveal in Finder
     }
 }
+
+// MARK: - Report mentions
+
+struct Phase4ReportTests {
+    @Test func reportMentionsHotDaysAndSecurityFindings() {
+        var hot = snap("2026-05-08"); hot.thermal = ThermalSummary(maxLevel: 2, elevatedSeconds: 1800, eventCount: 3)
+        var flagged = snap("2026-05-09"); flagged.security = SecuritySummary(newFindings: 2, highestSeverity: 3)
+        let r = ReportComposer.compose(current: [hot, flagged], previous: [], endingOn: day("2026-05-10"))
+        #expect(r.insights.contains { $0.id == "thermal_elevated" && $0.severity == .notice })
+        #expect(r.insights.contains { $0.id == "security_findings" && $0.severity == .warning })
+        // Info-only findings and fair thermal state stay quiet.
+        var mild = snap("2026-05-09"); mild.thermal = ThermalSummary(maxLevel: 1, elevatedSeconds: 60, eventCount: 1)
+        mild.security = SecuritySummary(newFindings: 0, highestSeverity: 0)
+        let quiet = ReportComposer.compose(current: [mild], previous: [], endingOn: day("2026-05-10"))
+        #expect(!quiet.insights.contains { $0.id == "thermal_elevated" || $0.id == "security_findings" })
+    }
+}
