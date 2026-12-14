@@ -7,16 +7,17 @@ struct HistoryView: View {
     var body: some View {
         SheetPage(parts: ["history", "clean log"]) {
             HStack(alignment: .top, spacing: 0) {
-                GridCell(label: "total reclaimed", mark: true, padding: 20) {
+                GridCell(label: "total reclaimed", mark: true, padding: 20, fillHeight: true) {
                     DisplayFigure(value: ByteFormat.string(model.totalReclaimed), size: 52)
                     Aside(text: "includes items moved to the Trash · space is freed once the Trash is emptied")
                 }
-                GridCell(label: "entries") {
+                GridCell(label: "entries", fillHeight: true) {
                     Text("\(model.cleanHistory.count)").font(Theme.title(24))
                     Button("Weekly report") { model.openWindow?("report") }.buttonStyle(.sheet(.secondary))
                 }
                 .frame(width: 220)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(18)
             ScrollView {
                 LazyVStack(spacing: 0) {

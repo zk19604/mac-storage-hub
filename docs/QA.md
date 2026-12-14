@@ -19,7 +19,8 @@ Honest status: **verified** means it was run and observed on this development Ma
 | Hardware | Intel: SMC fans and temperatures | unverified | Run on an Intel Mac with "Show temperatures" on; Diagnostics sheet |
 | OS | Oldest supported (macOS 14) | unverified | Install on macOS 14; smoke-test each window |
 | OS | Newest available (macOS 26) | verified (build and launch) | Release build launched for the idle audit |
-| Appearance | Light and dark, system and forced | unverified (visual) | Settings › General › Appearance; walk every page in both |
+| Appearance | Main window pages in light and dark | verified (screenshots) | Debug build with `-open-section <page> -force-appearance light\|dark -onboardingCompleted YES`, captured with `screencapture -l`: Overview, Clean, Apps & Memory, Health, History. Found and fixed: truncated page headers, truncated "MANUAL ONLY" badge, unequal side-by-side cells, a contradictory "Not checked yet" subtitle |
+| Appearance | Popover, Settings, weekly report, preview sheet, onboarding, greeting | unverified (visual) | Open each in both appearances |
 | Accessibility | VoiceOver labels on rail, risk marks, severity, capacity rail, charts | unverified | ⌘F5, walk Overview, Clean, Health, report |
 | Accessibility | Keyboard: ⌘1–⌘6 sections, Tab through Settings, Esc cancels sheets | unverified | |
 | Accessibility | Reduce Motion, Increase Contrast | unverified | |

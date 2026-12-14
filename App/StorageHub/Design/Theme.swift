@@ -126,6 +126,8 @@ struct GridCell<Content: View>: View {
     var caption: String?
     var mark = false
     var padding: CGFloat = 14
+    /// Stretch to the row's height, so side-by-side cells share one bottom rule (pair with a vertically fixed HStack).
+    var fillHeight = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -143,7 +145,7 @@ struct GridCell<Content: View>: View {
             }
         }
         .padding(padding)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
         .overlay(Rectangle().strokeBorder(Theme.rule, lineWidth: Theme.hairline))
     }
 }
@@ -159,13 +161,16 @@ struct SheetHeader: View {
                 .font(.system(size: 15, weight: .black).width(.expanded))
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
-            Rule().frame(maxWidth: 80)
+            Rule().frame(minWidth: 12, maxWidth: 80)
+            // Labels never truncate; the rules on either side give up width instead.
             HStack(spacing: 10) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                     if index > 0 { MonoLabel("/", size: 11) }
                     MonoLabel(part, size: 11, color: Theme.ink)
                 }
             }
+            .fixedSize()
+            .layoutPriority(1)
             Rule()
             if let trailing { MonoLabel(trailing, size: 11, color: Theme.ink) }
         }

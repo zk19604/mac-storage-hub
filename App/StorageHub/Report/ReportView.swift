@@ -56,27 +56,30 @@ struct ReportSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             headline
             HStack(alignment: .top, spacing: 0) {
-                GridCell(label: "free space", caption: "GB · daily") { freeChart }
-                GridCell(label: "memory", caption: "avg — / peak ‐ ‐") { memoryChart }
+                GridCell(label: "free space", caption: "GB · daily", fillHeight: true) { freeChart }
+                GridCell(label: "memory", caption: "avg — / peak ‐ ‐", fillHeight: true) { memoryChart }
             }
+            .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 0) {
-                GridCell(label: "reclaimable by category", caption: "start → end") { categories }
-                GridCell(label: "top apps", caption: "avg footprint") { apps }
+                GridCell(label: "reclaimable by category", caption: "start → end", fillHeight: true) { categories }
+                GridCell(label: "top apps", caption: "avg footprint", fillHeight: true) { apps }
             }
+            .fixedSize(horizontal: false, vertical: true)
             GridCell(label: "insights", mark: !report.insights.filter { $0.severity == .warning }.isEmpty) { insights }
             HStack(spacing: 0) {
-                GridCell(label: "thermal") {
+                GridCell(label: "thermal", fillHeight: true) {
                     Text(report.thermalElevatedDays == 0 ? "No hot days" : "\(report.thermalElevatedDays) days ran hot")
                         .font(Theme.mono(12))
                 }
-                GridCell(label: "security findings") {
+                GridCell(label: "security findings", fillHeight: true) {
                     Text(report.securityFindings == 0 ? "None new" : "\(report.securityFindings) new")
                         .font(Theme.mono(12))
                 }
-                GridCell(label: "days recorded") {
+                GridCell(label: "days recorded", fillHeight: true) {
                     Text("\(report.summary.daysRecorded) of 7").font(Theme.mono(12))
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

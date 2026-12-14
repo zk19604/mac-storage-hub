@@ -66,6 +66,12 @@ struct AppsMemoryView: View {
 
     private static let gib = Double(1 << 30)
 
+    /// What VoiceOver reads for the chart: the trend in words, since the line itself says nothing.
+    static func chartSummary(_ used: [UInt64], total: UInt64) -> String {
+        guard let last = used.last, let peak = used.max(), let low = used.min() else { return "No samples yet" }
+        return "Now \(ByteFormat.memory(last)) of \(ByteFormat.memory(total)); lowest \(ByteFormat.memory(low)), highest \(ByteFormat.memory(peak))"
+    }
+
     var body: some View {
         let memory = model.memory
         SheetPage(parts: ["apps", "memory"]) {
@@ -154,6 +160,7 @@ struct AppsMemoryView: View {
                 }
                 .frame(height: 110)
                 .accessibilityLabel("Memory used over the last hour")
+                .accessibilityValue(Self.chartSummary(stats.timeline.map(\.usedBytes), total: stats.totalBytes))
             } else {
                 Text("The chart fills in as samples arrive over the next hour.")
                     .font(.callout).foregroundStyle(.secondary)

@@ -17,6 +17,7 @@ struct HealthView: View {
                         thermalCell(health)
                         temperatureCell(health)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     securityHeader(health)
                     findings(health)
                     Aside(text: "heuristics, not antivirus · for real-time protection see KnockKnock, BlockBlock and macOS XProtect")
@@ -44,7 +45,7 @@ struct HealthView: View {
     // MARK: Thermal
 
     private func thermalCell(_ health: HealthModel) -> some View {
-        GridCell(label: "thermal state", mark: health.thermal >= .serious, padding: 20) {
+        GridCell(label: "thermal state", mark: health.thermal >= .serious, padding: 20, fillHeight: true) {
             DisplayFigure(value: health.thermal.word, size: 40)
             Text(health.thermal.meaning).font(Theme.body(12)).foregroundStyle(Theme.graphite)
                 .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +62,7 @@ struct HealthView: View {
     }
 
     private func temperatureCell(_ health: HealthModel) -> some View {
-        GridCell(label: "temperatures", caption: "experimental") {
+        GridCell(label: "temperatures", caption: "experimental", fillHeight: true) {
             if !model.settings.showTemperatures {
                 Aside(text: "off · turn on \"Show temperatures\" in Settings › Advanced")
             } else if let reason = health.sensorsDisabledReason {
@@ -127,8 +128,11 @@ struct HealthView: View {
         if !model.settings.securityChecksEnabled {
             SheetEmptyState(title: "Security checks are off", detail: "turn them on in Settings › Security")
         } else if items.isEmpty {
-            SheetEmptyState(title: health.report == nil ? "Not checked yet" : "Nothing flagged",
-                            detail: "no process or startup item matched the heuristics")
+            if health.report == nil {
+                SheetEmptyState(title: "Not checked yet", detail: "checking now · the first pass reads every signature and can take a few seconds")
+            } else {
+                SheetEmptyState(title: "Nothing flagged", detail: "no process or startup item matched the heuristics")
+            }
         } else {
             GridCell(label: "findings", caption: "\(items.count)") {
                 VStack(spacing: 0) {

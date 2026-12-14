@@ -28,6 +28,7 @@ struct RiskBadge: View {
             if risk == .manual { Image(systemName: "lock").font(.system(size: 8, weight: .light)) }
         }
         .foregroundStyle(Theme.ink)
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Risk: \(label)")
     }
