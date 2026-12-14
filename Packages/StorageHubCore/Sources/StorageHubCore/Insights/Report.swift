@@ -98,12 +98,125 @@ public protocol InsightProvider: Sendable {
 public enum ReportComposer {
     public static let maxInsights = 20
 
-    public static func period(endingOn end: DayKey) -> (start: DayKey, end: DayKey) { (end, end) }
+    public static func period(endingOn end: DayKey) -> (start: DayKey, end: DayKey) { (end.adding(days: -6), end) }
+
+    /// Keeps one record per day inside the period (latest update wins), oldest first.
+    static func normalize(_ snapshots: [DailySnapshot], start: DayKey, end: DayKey) -> [DailySnapshot] {
+        var byDay: [DayKey: DailySnapshot] = [:]
+        for s in snapshots.prefix(4000) where s.day >= start && s.day <= end {
+            let clean = s.sanitized()
+            if let existing = byDay[s.day], existing.updatedAt > clean.updatedAt { continue }
+            byDay[s.day] = clean
+        }
+        return byDay.values.sorted { $0.day < $1.day }
+    }
 
     public static func compose(current: [DailySnapshot], previous: [DailySnapshot], endingOn end: DayKey,
                                thresholds: ReportThresholds = .init()) -> WeeklyReport {
-        WeeklyReport(start: end, end: end, summary: .init(), freeSpace: [], reclaimed: [], memoryAvg: [], memoryPeak: [],
-                     categories: [], topApps: [], thermalElevatedDays: 0, securityFindings: 0, insights: [])
+        let (start, _) = period(endingOn: end)
+        let days = normalize(current, start: start, end: end)
+        let before = normalize(previous, start: start.adding(days: -7), end: start.adding(days: -1))
+
+        let free = days.compactMap { s in s.freeBytes.map { DayValue(day: s.day, value: $0) } }
+        let reclaimed = days.map { DayValue(day: $0.day, value: $0.bytesReclaimed) }
+        let memAvg = days.compactMap { s in s.avgMemoryBytes.map { DayValue(day: s.day, value: $0) } }
+        let memPeak = days.compactMap { s in s.peakMemoryBytes.map { DayValue(day: s.day, value: $0) } }
+
+        // Category change: first and last record that mention the category.
+        var firstSeen: [String: Int64] = [:], lastSeen: [String: Int64] = [:]
+        for s in days {
+            for (key, value) in s.reclaimableByCategory {
+                if firstSeen[key] == nil { firstSeen[key] = value }
+                lastSeen[key] = value
+            }
+        }
+        let categories = lastSeen.keys.sorted().map { CategoryChange(category: $0, start: firstSeen[$0] ?? 0, end: lastSeen[$0] ?? 0) }
+
+        // Apps: days present and mean of daily averages.
+        var appDays: [String: (name: String, total: Int64, days: Int)] = [:]
+        for s in days {
+            for app in s.topApps {
+                var entry = appDays[app.id] ?? (app.name, 0, 0)
+                entry.total = Bounded.saturatingSum([entry.total, app.avgBytes])
+                entry.days += 1
+                appDays[app.id] = entry
+            }
+        }
+        let topApps = appDays.map { AppWeek(id: $0.key, name: $0.value.name, avgBytes: $0.value.total / Int64(max(1, $0.value.days)), days: $0.value.days) }
+            .sorted { ($0.avgBytes, $0.id) > ($1.avgBytes, $1.id) }
+
+        let avgValues = memAvg.map(\.value)
+        let summary = ReportSummary(
+            freeStart: free.first?.value, freeEnd: free.last?.value,
+            bytesReclaimed: Bounded.saturatingSum(days.map(\.bytesReclaimed)),
+            previousBytesReclaimed: Bounded.saturatingSum(before.map(\.bytesReclaimed)),
+            cleanCount: min(1_000_000, days.reduce(0) { $0 + $1.cleanCount }),
+            avgMemoryBytes: avgValues.isEmpty ? nil : avgValues.reduce(Int64(0)) { $0 + $1 / Int64(avgValues.count) },
+            peakMemoryBytes: memPeak.map(\.value).max(),
+            pressureEvents: min(1_000_000, days.reduce(0) { $0 + $1.pressureEvents }),
+            daysRecorded: days.count)
+
+        var insights: [Insight] = []
+        if free.count >= 2, let first = free.first?.value, let last = free.last?.value, first - last >= thresholds.freeDropBytes {
+            insights.append(Insight(id: "free_space_drop", severity: .warning,
+                                    title: "Free space fell \(ByteFormat.string(first - last)) this week",
+                                    detail: "From \(ByteFormat.string(first)) on \(free.first!.day) to \(ByteFormat.string(last)) on \(free.last!.day)."))
+        }
+        for change in categories where change.end - change.start >= thresholds.categoryGrowthBytes {
+            let label = categoryLabel(change.category)
+            insights.append(Insight(id: "category_growth:" + change.category, severity: .notice,
+                                    title: "\(label) grew \(ByteFormat.string(change.end - change.start))",
+                                    detail: "Reclaimable \(label.lowercased()) went from \(ByteFormat.string(change.start)) to \(ByteFormat.string(change.end))."))
+        }
+        if let safe = days.last?.safeReclaimableBytes, safe >= thresholds.safeReclaimableBytes {
+            insights.append(Insight(id: "safe_reclaimable", severity: .notice,
+                                    title: "\(ByteFormat.string(safe)) is safe to clean",
+                                    detail: "Caches in the safe tier rebuild themselves. Review them in the preview before anything is removed."))
+        }
+        for app in topApps where app.days >= thresholds.longRunningDays && app.avgBytes >= thresholds.longRunningBytes {
+            let name = Bounded.string(DisplayText.escaped(app.name), 120)
+            insights.append(Insight(id: "long_running_app:" + Bounded.string(app.id, 200), severity: .info,
+                                    title: "\(name) used \(ByteFormat.string(app.avgBytes)) on average",
+                                    detail: "It was among the largest apps on \(app.days) of \(days.count) recorded days."))
+        }
+        if summary.pressureEvents >= thresholds.pressureEvents {
+            insights.append(Insight(id: "memory_pressure", severity: .warning,
+                                    title: "Memory pressure rose \(summary.pressureEvents) times",
+                                    detail: "Quitting idle apps from Apps & Memory frees memory when this happens."))
+        }
+        if summary.bytesReclaimed > 0 {
+            let previous = summary.previousBytesReclaimed > 0 ? " Last week: \(ByteFormat.string(summary.previousBytesReclaimed))." : ""
+            insights.append(Insight(id: "bytes_reclaimed", severity: .info,
+                                    title: "\(ByteFormat.string(summary.bytesReclaimed)) reclaimed",
+                                    detail: "\(summary.cleanCount) items cleaned. Trashed items free space once the Trash is emptied.\(previous)"))
+        }
+        if insights.isEmpty {
+            insights.append(Insight(id: "nothing_notable", severity: .info, title: "Nothing notable this week",
+                                    detail: days.isEmpty ? "No history was recorded. History only accumulates while StorageHub runs."
+                                                         : "Free space, caches and memory stayed steady."))
+        }
+        var seen = Set<String>()
+        insights = insights.filter { seen.insert($0.id).inserted }
+            .sorted { ($0.severity, $1.id) > ($1.severity, $0.id) }
+        let thermalDays = days.filter { ($0.thermal?.maxLevel ?? 0) >= 2 }.count
+        let findings = min(1_000_000, days.reduce(0) { $0 + ($1.security?.newFindings ?? 0) })
+
+        return WeeklyReport(start: start, end: end, summary: summary, freeSpace: free, reclaimed: reclaimed, memoryAvg: memAvg,
+                            memoryPeak: memPeak, categories: categories, topApps: Array(topApps.prefix(5)),
+                            thermalElevatedDays: thermalDays, securityFindings: findings,
+                            insights: Array(insights.prefix(maxInsights)).map(sanitize))
+    }
+
+    static func categoryLabel(_ raw: String) -> String {
+        if let category = TargetCategory(rawValue: raw) { return category.displayName }
+        return Bounded.string(DisplayText.escaped(raw), 64)
+    }
+
+    static func sanitize(_ insight: Insight) -> Insight {
+        var i = insight
+        i.title = Bounded.string(DisplayText.escaped(i.title), 300)
+        i.detail = Bounded.string(DisplayText.escaped(i.detail), 600)
+        return i
     }
 }
 
@@ -133,6 +246,33 @@ public struct GreetingContent: Sendable, Equatable {
 
 public enum GreetingComposer {
     public static func compose(_ inputs: GreetingInputs, calendar: Calendar) -> GreetingContent {
-        GreetingContent(salutation: "", lines: [], hasSafeReclaimable: false)
+        let hour = calendar.component(.hour, from: inputs.now)
+        let salutation = switch hour {
+        case 5..<12: "Good morning."
+        case 12..<18: "Good afternoon."
+        case 18..<23: "Good evening."
+        default: "Hello."
+        }
+        var lines: [String] = []
+        if let free = Bounded.bytes(inputs.freeBytes) {
+            var line = "\(ByteFormat.string(free)) free"
+            if let yesterday = Bounded.bytes(inputs.yesterdayFreeBytes) {
+                let delta = free - yesterday
+                if abs(delta) >= 100_000_000 {
+                    line += " (\(delta < 0 ? "\u{2212}" : "+")\(ByteFormat.string(abs(delta))) since yesterday)"
+                }
+            }
+            lines.append(line + ".")
+        }
+        if let name = inputs.topAppName, let bytes = inputs.topAppBytes, bytes > 0, bytes < UInt64(Bounded.maxBytes) {
+            let safeName = Bounded.string(DisplayText.escaped(name), 80)
+            lines.append("\(safeName) is using \(ByteFormat.memory(bytes)).")
+        }
+        let safe = Bounded.bytes(inputs.safeReclaimableBytes) ?? 0
+        if safe >= 100_000_000 { lines.append("\(ByteFormat.string(safe)) is safe to clean.") }
+        if let level = inputs.thermalLevel, level >= 1 {
+            lines.append(level >= 2 ? "The Mac is running hot." : "The Mac is running warm.")
+        }
+        return GreetingContent(salutation: salutation, lines: lines, hasSafeReclaimable: safe >= 100_000_000)
     }
 }

@@ -27,7 +27,18 @@ public enum GreetingPolicy {
     /// Returns the state to persist if a greeting should show now, nil otherwise.
     public static func evaluate(now: Date, monotonic: TimeInterval, state: GreetingState,
                                 settings: GreetingSettings, calendar: Calendar) -> GreetingState? {
-        nil
+        guard settings.enabled else { return nil }
+        let earliest = min(23, max(0, settings.earliestHour))
+        guard calendar.component(.hour, from: now) >= earliest else { return nil }
+        let today = DayKey(date: now, calendar: calendar)
+        guard today != state.lastDay else { return nil }
+        // Wall clocks can be flipped; continuous monotonic time cannot. A reboot resets it (now < last),
+        // in which case only the day check applies. Non-finite values never establish "enough time passed".
+        if let last = state.lastMonotonic, last.isFinite {
+            guard monotonic.isFinite else { return nil }
+            if monotonic >= last && monotonic - last < minimumGap { return nil }
+        }
+        return GreetingState(lastDay: today, lastMonotonic: monotonic.isFinite ? monotonic : nil)
     }
 }
 
@@ -55,7 +66,17 @@ public enum ReportDecision: Equatable, Sendable {
 
 public enum ReportPolicy {
     public static func evaluate(now: Date, state: ReportState, settings: ReportSettings, calendar: Calendar) -> ReportDecision {
-        .notDue
+        let today = DayKey(date: now, calendar: calendar)
+        guard let anchor = state.anchorDay else { return .rebaseline(today) }
+        let elapsed = anchor.days(to: today)
+        // The clock moved before the anchor: start again rather than wait years.
+        if elapsed < 0 { return .rebaseline(today) }
+        guard settings.enabled, elapsed >= 1 else { return .notDue }
+        let yesterday = today.adding(days: -1)
+        if let weekday = settings.weekday, (1...7).contains(weekday) {
+            return today.weekday == weekday || elapsed >= 7 ? .due(endingOn: yesterday) : .notDue
+        }
+        return elapsed >= 7 ? .due(endingOn: yesterday) : .notDue
     }
 }
 
