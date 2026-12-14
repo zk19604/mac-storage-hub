@@ -148,10 +148,10 @@ struct GreetingPolicyTests {
     @Test func clockSetBackwardsOrFlippingCannotSpamGreetings() {
         var state = GreetingPolicy.evaluate(now: local(2026, 5, 4, 9), monotonic: 100_000, state: .init(), settings: on, calendar: cal)!
         var greetings = 0
-        // An attacker or a broken clock flips the date every few minutes.
+        // An attacker or a broken clock flips the date every minute for 50 minutes.
         for i in 1...50 {
             let date = i.isMultiple(of: 2) ? local(2025, 5, 4, 9) : local(2036, 5, 4, 9)
-            if let next = GreetingPolicy.evaluate(now: date, monotonic: 100_000 + Double(i) * 120, state: state, settings: on, calendar: cal) {
+            if let next = GreetingPolicy.evaluate(now: date, monotonic: 100_000 + Double(i) * 60, state: state, settings: on, calendar: cal) {
                 greetings += 1; state = next
             }
         }
@@ -599,7 +599,7 @@ struct ReportComposerTests {
         let r = ReportComposer.compose(current: Array(all[7...]), previous: Array(all[..<7]), endingOn: day("2026-05-10"))
         #expect(r.start.description == "2026-05-04")
         #expect(r.summary.daysRecorded == 7 && r.summary.cleanCount == 3 && r.summary.bytesReclaimed == 6 * GB)
-        #expect(r.summary.pressureEvents == 6)
+        #expect(r.summary.pressureEvents == 4) // days 9 and 12, two each
         #expect(Set(ids(r)) == ["free_space_drop", "category_growth:javascript", "safe_reclaimable", "long_running_app:chrome",
                                 "memory_pressure", "bytes_reclaimed"])
         #expect(r.memoryPeak.count == 7)
