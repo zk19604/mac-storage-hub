@@ -182,7 +182,7 @@ public actor SnapshotRecorder {
         return written
     }
 
-    private static func merge(_ inputs: SnapshotInputs, pending: Int, into s: inout DailySnapshot, today: DayKey, calendar: Calendar) {
+    static func merge(_ inputs: SnapshotInputs, pending: Int, into s: inout DailySnapshot, today: DayKey, calendar: Calendar) {
         if let free = Bounded.bytes(inputs.freeBytes) { s.freeBytes = free }
         if let total = Bounded.bytes(inputs.totalBytes) { s.totalBytes = total }
         if !inputs.reclaimableByCategory.isEmpty { s.reclaimableByCategory = inputs.reclaimableByCategory }
