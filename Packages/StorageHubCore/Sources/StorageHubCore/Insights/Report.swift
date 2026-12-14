@@ -184,6 +184,20 @@ public enum ReportComposer {
                                     title: "Memory pressure rose \(summary.pressureEvents) times",
                                     detail: "Quitting idle apps from Apps & Memory frees memory when this happens."))
         }
+        let hotDays = days.filter { ($0.thermal?.maxLevel ?? 0) >= 2 }.count
+        if hotDays > 0 {
+            let n = hotDays
+            insights.append(Insight(id: "thermal_elevated", severity: .notice,
+                                    title: "Your Mac ran hot on \(n) \(n == 1 ? "day" : "days")",
+                                    detail: "macOS reported a serious or critical thermal state and slowed things down to cool off."))
+        }
+        let flagged = min(1_000_000, days.reduce(0) { $0 + ($1.security?.newFindings ?? 0) })
+        if flagged > 0 {
+            let n = flagged
+            insights.append(Insight(id: "security_findings", severity: .warning,
+                                    title: "\(n) security \(n == 1 ? "finding" : "findings") worth a look",
+                                    detail: "Medium or high heuristic findings were raised. Open Health to review them. These are heuristics, not an antivirus verdict."))
+        }
         if summary.bytesReclaimed > 0 {
             let previous = summary.previousBytesReclaimed > 0 ? " Last week: \(ByteFormat.string(summary.previousBytesReclaimed))." : ""
             insights.append(Insight(id: "bytes_reclaimed", severity: .info,
