@@ -84,6 +84,26 @@ struct MainWindowView: View {
                 railItem(section)
             }
             Spacer()
+            if let update = model.updates.availableUpdate {
+                Button { model.updates.openRelease() } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) { SignalMark(size: 8); MonoLabel("update available", size: 9, color: Theme.ink) }
+                        Text("Version \(update.version) on GitHub").font(Theme.body(11)).foregroundStyle(Theme.graphite)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Version \(update.version) is available. Opens the GitHub release page.")
+            }
+            if model.isSavingPower {
+                HStack(spacing: 6) { Image(systemName: "leaf").font(.system(size: 9, weight: .light)); MonoLabel("battery saver on", size: 9) }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule(color: Theme.faint) }
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Button { openWindow(id: "report"); NSApp.activate(ignoringOtherApps: true) } label: {
                     railFooter("weekly report", symbol: "arrow.up.right")

@@ -36,6 +36,10 @@ targets:
         LSUIElement: true
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: ""
+        # Opt-in update check (off by default) asks only this repository's GitHub Releases.
+        StorageHubUpdateRepository: zk19604/mac-storage-hub
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
@@ -47,6 +51,7 @@ targets:
         CODE_SIGNING_REQUIRED: YES
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_STRICT_CONCURRENCY: complete
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   storagehub-sensors:
     type: tool
     platform: macOS

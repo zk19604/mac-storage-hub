@@ -31,6 +31,8 @@ final class HealthModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var lastCheck = Date.distantPast
     @ObservationIgnored let calendar = Calendar.autoupdatingCurrent
+    /// Set by AppModel; true while battery saver is on.
+    @ObservationIgnored var powerSaving: @MainActor () -> Bool = { false }
 
     init(settings: AppSettings, paths: AppPaths) {
         self.settings = settings
@@ -67,6 +69,8 @@ final class HealthModel {
     /// Called while a surface showing temperatures is visible; never on a background timer.
     func refreshSensors() async {
         guard settings.showTemperatures, sensorsDisabledReason == nil else { sensors = nil; return }
+        // Battery saver pauses optional work: keep the last reading, don't run the helper.
+        guard PollingSchedule.interval(.sensorRefresh, saving: powerSaving()) != nil else { return }
         if let reading = await sensorProvider.read() {
             sensors = reading
             sensorFailures = 0
@@ -74,6 +78,7 @@ final class HealthModel {
             sensors = nil
             sensorFailures += 1
             // Kill switch: a helper that keeps failing is turned off for this session.
+            Log.sensors.error("Sensor helper returned nothing (failure \(self.sensorFailures))")
             if sensorFailures >= 3 { sensorsDisabledReason = "The sensor helper failed three times and was turned off until StorageHub restarts." }
         }
     }
@@ -103,13 +108,16 @@ final class HealthModel {
             lastCheck = .distantPast
         } catch {
             securityError = "Couldn't save the baseline: \(error.localizedDescription)"
+            Log.security.error("Couldn't save the baseline: \(error.localizedDescription)")
+            RecentErrors.record("Couldn't save the baseline: \(error.localizedDescription)")
         }
     }
 
     /// At most every 10 minutes unless forced. Signatures are cached, so repeat checks are cheap.
     func checkIfDue(groups: [ProcessGroup], force: Bool = false) async {
         guard settings.securityChecksEnabled, !isChecking else { return }
-        guard force || Date().timeIntervalSince(lastCheck) >= 600 else { return }
+        let interval = PollingSchedule.interval(.securityCheck, saving: powerSaving()) ?? 1800
+        guard force || Date().timeIntervalSince(lastCheck) >= interval - 1 else { return }
         isChecking = true
         lastCheck = Date()
         report = await monitor.check(groups: groups)
@@ -141,6 +149,8 @@ final class HealthModel {
             report?.findings.removeAll { $0.id == finding.id }
         } catch {
             securityError = "Couldn't save the trusted list: \(error.localizedDescription)"
+            Log.security.error("Couldn't save the trusted list: \(error.localizedDescription)")
+            RecentErrors.record("Couldn't save the trusted list: \(error.localizedDescription)")
         }
     }
 
@@ -153,6 +163,8 @@ final class HealthModel {
             await refreshBaselineStatus()
         } catch {
             securityError = "Couldn't reset: \(error.localizedDescription)"
+            Log.security.error("Couldn't reset: \(error.localizedDescription)")
+            RecentErrors.record("Couldn't reset: \(error.localizedDescription)")
         }
     }
 

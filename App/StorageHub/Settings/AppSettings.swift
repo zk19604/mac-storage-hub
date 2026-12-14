@@ -32,7 +32,13 @@ final class AppSettings {
         static let securityChecks = "securityChecksEnabled"
         static let dismissedFindings = "dismissedFindings"
         static let seenFindings = "seenFindings"
+        static let batterySaver = "batterySaver"
+        static let updateChecks = "updateChecksEnabled"
+        static let lastUpdateCheck = "lastUpdateCheck"
+        static let retention = "historyRetentionDays"
     }
+
+    static let retentionOptions = [90, 180, 400]
 
     static let staleOptions = [14, 30, 60, 90]
     static let backgroundIntervalOptions = [30, 60, 120, 300]
@@ -74,6 +80,13 @@ final class AppSettings {
     var securityChecksEnabled: Bool { didSet { defaults.set(securityChecksEnabled, forKey: Key.securityChecks) } }
     var dismissedFindings: [String] { didSet { defaults.set(dismissedFindings, forKey: Key.dismissedFindings) } }
     var seenFindings: [String] { didSet { defaults.set(seenFindings, forKey: Key.seenFindings) } }
+    /// Battery saver: auto (Low Power Mode or battery), always on, or off.
+    var batterySaver: BatterySaverSetting { didSet { defaults.set(batterySaver.rawValue, forKey: Key.batterySaver) } }
+    /// Opt-in weekly update check (the app's only network call). Off by default.
+    var updateChecksEnabled: Bool { didSet { defaults.set(updateChecksEnabled, forKey: Key.updateChecks) } }
+    var lastUpdateCheck: Date? { didSet { defaults.set(lastUpdateCheck, forKey: Key.lastUpdateCheck) } }
+    /// Applies on next launch.
+    var historyRetentionDays: Int { didSet { defaults.set(historyRetentionDays, forKey: Key.retention) } }
     /// Scheduler bookkeeping. Not user-facing, but kept here so "Reset history" can clear it.
     var greetingState: GreetingState { didSet { store(greetingState, Key.greetingState) } }
     var reportState: ReportState { didSet { store(reportState, Key.reportState) } }
@@ -116,6 +129,11 @@ final class AppSettings {
         greetingStyle = defaults.string(forKey: Key.greetingStyle).flatMap(GreetingStyle.init) ?? .panel
         report = Self.load(ReportSettings.self, Key.report, defaults) ?? ReportSettings()
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceMode.init) ?? .system
+        batterySaver = BatterySaverSetting(rawValue: defaults.string(forKey: Key.batterySaver) ?? "") ?? .auto
+        updateChecksEnabled = defaults.bool(forKey: Key.updateChecks)
+        lastUpdateCheck = defaults.object(forKey: Key.lastUpdateCheck) as? Date
+        let retention = defaults.integer(forKey: Key.retention)
+        historyRetentionDays = Self.retentionOptions.contains(retention) ? retention : 400
         showTemperatures = defaults.bool(forKey: Key.temperatures)
         securityChecksEnabled = defaults.object(forKey: Key.securityChecks) as? Bool ?? true
         dismissedFindings = Array((defaults.stringArray(forKey: Key.dismissedFindings) ?? []).suffix(2000))
@@ -129,6 +147,7 @@ final class AppSettings {
         policy.backgroundInterval = TimeInterval(backgroundIntervalSeconds)
         policy.saveBatteryWhenUnplugged = slowSamplingOnBattery
         policy.monitorInBackground = monitorInBackground
+        policy.batterySaver = batterySaver
         return policy
     }
 

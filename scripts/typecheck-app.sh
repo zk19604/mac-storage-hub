@@ -7,5 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$(cd "$ROOT/Packages/StorageHubCore" && swift build --show-bin-path)"
 # Older SwiftPM puts .swiftmodule files under Modules/, newer ones (Swift 6.x) directly in the bin dir.
 MODS="$BIN/Modules"; [ -d "$MODS" ] || MODS="$BIN"
-swiftc -typecheck -swift-version 5 -strict-concurrency=complete -target arm64-apple-macos14.0 -I "$MODS" \
-  $(find "$ROOT/App/StorageHub" -name '*.swift')
+# Read the file list into an array so a repository path with spaces still works.
+SOURCES=()
+while IFS= read -r -d '' file; do SOURCES+=("$file"); done < <(find "$ROOT/App/StorageHub" -name '*.swift' -print0)
+swiftc -typecheck -swift-version 5 -strict-concurrency=complete -target arm64-apple-macos14.0 -I "$MODS" "${SOURCES[@]}"

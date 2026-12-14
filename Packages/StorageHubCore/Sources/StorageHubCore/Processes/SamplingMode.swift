@@ -41,7 +41,7 @@ public struct SamplingPolicy: Sendable, Equatable {
     public func mode(for conditions: PowerConditions) -> SamplingMode {
         if conditions.uiVisible { return .active }
         if !monitorInBackground { return .paused }
-        if conditions.lowPowerMode || (conditions.onBattery && saveBatteryWhenUnplugged) { return .batterySaver }
+        if PollingSchedule.isSaving(batterySaver, conditions: conditions, slowOnBattery: saveBatteryWhenUnplugged) { return .batterySaver }
         return .background
     }
 

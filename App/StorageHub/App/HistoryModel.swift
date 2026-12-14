@@ -18,9 +18,10 @@ final class HistoryModel {
     @ObservationIgnored private let recorder: SnapshotRecorder
     @ObservationIgnored let calendar: Calendar
 
-    init(paths: AppPaths, clock: WallClock = SystemWallClock(), calendar: Calendar = .autoupdatingCurrent) {
+    init(paths: AppPaths, retentionDays: Int = FileSnapshotStore.retentionDays, clock: WallClock = SystemWallClock(),
+         calendar: Calendar = .autoupdatingCurrent) {
         self.calendar = calendar
-        store = FileSnapshotStore(storage: LocalPrivateDirectory(directory: paths.history))
+        store = FileSnapshotStore(storage: LocalPrivateDirectory(directory: paths.history), retentionDays: retentionDays)
         recorder = SnapshotRecorder(store: store, clock: clock, calendar: calendar)
         reportEnd = DayKey(date: Date(), calendar: calendar).adding(days: -1)
     }

@@ -58,6 +58,7 @@ final class AppModel {
     let memory: MemoryModel
     let history: HistoryModel
     let health: HealthModel
+    let updates: UpdateModel
     @ObservationIgnored let scheduler = Scheduler()
     /// Set by an always-present view so non-view code (notifications, panels) can open windows.
     @ObservationIgnored var openWindow: ((String) -> Void)?
@@ -70,6 +71,7 @@ final class AppModel {
     @ObservationIgnored private let home = FileManager.default.homeDirectoryForCurrentUser
     @ObservationIgnored private let fs = LocalFileSystem()
     @ObservationIgnored private let disk = VolumeDiskSpaceService()
+    @ObservationIgnored let power: PowerStateProvider = PowerSource()
     @ObservationIgnored private let running = RunningApps()
     @ObservationIgnored private let targetBox = TargetBox()
     @ObservationIgnored private let scanner: StorageScanner
@@ -85,8 +87,9 @@ final class AppModel {
         let settings = AppSettings()
         self.settings = settings
         memory = MemoryModel(settings: settings, paths: AppPaths.standard())
-        history = HistoryModel(paths: AppPaths.standard())
+        history = HistoryModel(paths: AppPaths.standard(), retentionDays: settings.historyRetentionDays)
         health = HealthModel(settings: settings, paths: AppPaths.standard())
+        updates = UpdateModel(settings: settings)
         let runner = LocalProcessRunner()
         let scanner = StorageScanner(fs: fs, runner: runner)
         let box = targetBox
@@ -108,6 +111,7 @@ final class AppModel {
         startPolling()
         Task { await loadCachedState() }
         scheduler.start(model: self)
+        health.powerSaving = { [weak self] in self?.isSavingPower ?? false }
     }
 
     // MARK: - Derived
@@ -165,17 +169,38 @@ final class AppModel {
             diskError = nil
         } catch {
             diskError = error.localizedDescription
+            Log.storage.error("Disk space unavailable: \(error.localizedDescription)")
+            RecentErrors.record("Disk space: \(error.localizedDescription)")
         }
     }
 
     /// Once a minute, and never faster.
+    /// Battery saver is on right now (setting plus power state). Lengthens every interval.
+    var isSavingPower: Bool {
+        PollingSchedule.isSaving(settings.batterySaver, conditions: PowerConditions(
+            uiVisible: false, lowPowerMode: power.isLowPowerMode, onBattery: power.isOnBattery),
+            slowOnBattery: settings.slowSamplingOnBattery)
+    }
+
+    /// One slow loop for disk, history, security and updates. Each task keeps its own due time, so a
+    /// tick does nothing unless something is due.
     private func startPolling() {
         pollTask = Task { [weak self] in
+            var lastRun: [PollingTask: Date] = [:]
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                self?.refreshDisk()
-                await self?.recordHistoryIfDue()
-                await self?.runSecurityCheckIfDue()
+                guard let self else { return }
+                let saving = self.isSavingPower
+                let tick = (PollingSchedule.interval(.diskRefresh, saving: saving) ?? 180)
+                try? await Task.sleep(for: .seconds(tick))
+                let now = Date()
+                func due(_ task: PollingTask) -> Bool {
+                    guard let interval = PollingSchedule.interval(task, saving: saving) else { return false }
+                    return now.timeIntervalSince(lastRun[task] ?? .distantPast) >= interval - 1
+                }
+                if due(.diskRefresh) { self.refreshDisk(); lastRun[.diskRefresh] = now }
+                if due(.historyRecord) { await self.recordHistoryIfDue(); lastRun[.historyRecord] = now }
+                if due(.securityCheck) { await self.runSecurityCheckIfDue(); lastRun[.securityCheck] = now }
+                await self.updates.checkIfDue()
             }
         }
     }
