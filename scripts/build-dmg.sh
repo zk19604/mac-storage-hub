@@ -51,7 +51,9 @@ printf '==> Signing with identity %s\n' "$SIGN_IDENTITY"
 codesign --force --options runtime --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/MacOS/storagehub-sensors"
 codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
-codesign -dv "$APP" 2>&1 | grep -q 'flags=.*runtime' || die "hardened runtime flag missing"
+# Capture first: with pipefail, `grep -q` closing the pipe early would fail codesign with SIGPIPE.
+SIGN_INFO="$(codesign -dv "$APP" 2>&1)"
+[[ "$SIGN_INFO" == *flags=*runtime* ]] || die "hardened runtime flag missing"
 
 printf '==> Checking bundle contents\n'
 STRAY="$(find "$APP" \( -name '.git' -o -name '.env*' -o -name '*.log' -o -name '.DS_Store' -o -name '*.p12' -o -name '*.pem' -o -name '*.dSYM' \) -print)"
