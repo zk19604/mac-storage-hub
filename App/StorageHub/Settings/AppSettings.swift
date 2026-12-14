@@ -9,6 +9,7 @@ import StorageHubCore
 final class AppSettings {
     private enum Key {
         static let roots = "projectRoots"
+        static let searchProtected = "searchProtectedFolders"
         static let staleDays = "staleDays"
         static let dryRun = "dryRun"
         static let safePermanent = "safeTierPermanent"
@@ -77,6 +78,9 @@ final class AppSettings {
     }
     /// Experimental private-API temperatures via the isolated helper. Off by default.
     var showTemperatures: Bool { didSet { defaults.set(showTemperatures, forKey: Key.temperatures) } }
+    /// Project discovery also looks in Desktop, Documents and Downloads. Off until the user asks, because without
+    /// Full Disk Access macOS asks for each of those folders.
+    var searchProtectedFolders: Bool { didSet { defaults.set(searchProtectedFolders, forKey: Key.searchProtected) } }
     var securityChecksEnabled: Bool { didSet { defaults.set(securityChecksEnabled, forKey: Key.securityChecks) } }
     var dismissedFindings: [String] { didSet { defaults.set(dismissedFindings, forKey: Key.dismissedFindings) } }
     var seenFindings: [String] { didSet { defaults.set(seenFindings, forKey: Key.seenFindings) } }
@@ -135,6 +139,7 @@ final class AppSettings {
         let retention = defaults.integer(forKey: Key.retention)
         historyRetentionDays = Self.retentionOptions.contains(retention) ? retention : 400
         showTemperatures = defaults.bool(forKey: Key.temperatures)
+        searchProtectedFolders = defaults.bool(forKey: Key.searchProtected)
         securityChecksEnabled = defaults.object(forKey: Key.securityChecks) as? Bool ?? true
         dismissedFindings = Array((defaults.stringArray(forKey: Key.dismissedFindings) ?? []).suffix(2000))
         seenFindings = Array((defaults.stringArray(forKey: Key.seenFindings) ?? []).suffix(2000))

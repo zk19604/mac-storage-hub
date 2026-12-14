@@ -4,7 +4,7 @@ import SwiftUI
 enum MainSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case clean = "Clean"
-    case artifacts = "Project artifacts"
+    case artifacts = "Projects"
     case apps = "Apps & Memory"
     case health = "Health"
     case history = "History"
@@ -17,7 +17,7 @@ enum MainSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "disk / reclaimable"
         case .clean: "caches / tools"
-        case .artifacts: "builds / deps"
+        case .artifacts: "found / builds"
         case .apps: "memory / quit"
         case .health: "thermal / security"
         case .history: "clean log"

@@ -32,4 +32,5 @@ Honest status: **verified** means it was run and observed on this development Ma
 | Battery | Battery saver on battery / Low Power Mode | unverified | Unplug; Settings shows "saving power"; rail shows the leaf marker |
 | Performance | 30-minute idle, popover closed | verified | `docs/PERFORMANCE.md` |
 | Network | No traffic with update checks off | unverified | Little Snitch / `nettop -p StorageHub` for an hour |
+| Projects | Auto-discovery finds real projects, Add tracks them | verified (screenshots, read-only) | Debug build found 20 projects on this Mac in both appearances; Add / Add all / Search them too were not clicked |
 | Reset | Reset all data removes exactly the listed folders | verified in tests only | Temp-home tests; on a real Mac, check the four folders and `defaults read com.storagehub.app` afterwards |

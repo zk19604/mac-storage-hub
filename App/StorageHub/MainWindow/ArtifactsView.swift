@@ -1,7 +1,42 @@
 import StorageHubCore
 import SwiftUI
 
+/// Projects page: what StorageHub found on this Mac, and the build output it can clean in tracked projects.
 struct ArtifactsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var tab: Tab = .projects
+
+    enum Tab: Hashable { case projects, cleanup }
+
+    var body: some View {
+        SheetPage(parts: ["projects", "artifacts"]) {
+            HStack(spacing: 12) {
+                SheetTabs(tabs: [(Tab.projects, "Projects"), (Tab.cleanup, cleanupTitle)], selection: $tab)
+                Spacer()
+                // Here, not inside the scroll view: a row appearing and disappearing above the list shifted it.
+                if model.projects.isSearching {
+                    ProgressView().controlSize(.small)
+                    MonoLabel("searching for projects…", size: 9)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .overlay(alignment: .bottom) { Rule() }
+            switch tab {
+            case .projects: ProjectsList(openCleanup: { tab = .cleanup })
+            case .cleanup: ArtifactCleanupView()
+            }
+        }
+        .task { await model.projects.refreshIfStale() }
+    }
+
+    private var cleanupTitle: String {
+        let bytes = model.artifacts.reduce(0) { $0 + $1.bytes }
+        return bytes > 0 ? "Clean up · \(ByteFormat.string(bytes))" : "Clean up"
+    }
+}
+
+private struct ArtifactCleanupView: View {
     @Environment(AppModel.self) private var model
     @State private var sort: Sort = .staleness
 
@@ -35,7 +70,7 @@ struct ArtifactsView: View {
     }
 
     var body: some View {
-        SheetPage(parts: ["projects", "artifacts"]) {
+        VStack(spacing: 0) {
             toolbar
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -43,8 +78,8 @@ struct ArtifactsView: View {
                         SheetEmptyState(
                             title: model.lastScanDate == nil ? "Scan first" : "No project artifacts found",
                             detail: model.settings.projectRoots.isEmpty
-                                ? "add project folders in Settings to look for node_modules, build output and virtualenvs"
-                                : "nothing reclaimable in your project folders")
+                                ? "add projects on the Projects tab to look for node_modules, build output and virtualenvs"
+                                : "nothing reclaimable in your tracked projects")
                     }
                     ForEach(groups) { group in
                         GridCell(label: nil) {

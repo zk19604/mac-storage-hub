@@ -130,3 +130,29 @@ struct ProjectDiscoveryTests {
         #expect(p.displayName.count <= 80 && !p.displayName.contains("\n") && !p.displayName.contains("\u{202E}"))
     }
 }
+
+struct ProjectRootsToAddTests {
+    private let home = URL(fileURLWithPath: "/Users/u")
+    private func project(_ path: String) -> DiscoveredProject {
+        DiscoveredProject(url: URL(fileURLWithPath: path), kinds: [.node], lastActivity: t0, isTracked: false)
+    }
+
+    @Test func groupsThreeOrMoreSiblingsUnderTheirParent() {
+        let s = ["/Users/u/Desktop/projects/a", "/Users/u/Desktop/projects/b", "/Users/u/Desktop/projects/c",
+                 "/Users/u/Desktop/solo", "/Users/u/work/x"].map(project)
+        let roots = ProjectDiscovery.rootsToAdd(for: s, home: home).map(\.path)
+        #expect(roots == ["/Users/u/Desktop/projects", "/Users/u/Desktop/solo", "/Users/u/work/x"])
+    }
+
+    @Test func neverAddsHomeOrAProtectedFolderItself() {
+        let s = ["/Users/u/a", "/Users/u/b", "/Users/u/c", "/Users/u/Desktop/d", "/Users/u/Desktop/e", "/Users/u/Desktop/f"].map(project)
+        let roots = Set(ProjectDiscovery.rootsToAdd(for: s, home: home).map(\.path))
+        #expect(!roots.contains("/Users/u") && !roots.contains("/Users/u/Desktop"))
+        #expect(roots.count == 6)
+    }
+
+    @Test func boundedToTheScannerLimit() {
+        let s = (0..<200).map { project("/Users/u/x\($0)/p") }
+        #expect(ProjectDiscovery.rootsToAdd(for: s, home: home, limit: 64).count == 64)
+    }
+}

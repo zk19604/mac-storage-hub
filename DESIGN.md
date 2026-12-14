@@ -148,7 +148,7 @@ Header band: `storagehub` wordmark, a rule, then three tabs as mono text separat
 - Persistent footnote: "/heuristics, not antivirus/" with pointers to KnockKnock, BlockBlock and XProtect.
 
 ## 6b. Main window
-An index rail on the left (`sheet` band): wordmark, then numbered sections `01 Overview` … `06 History`, each with a mono caption ("DISK / RECLAIMABLE"); the selected section is an `ink` block with `onInk` text. ⌘1–⌘6 switch sections. Footer: update banner (when one exists), battery-saver marker, Weekly report, Settings. Each page starts with a sheet header: `storagehub ——— PAGE / PART ——— 2026`.
+An index rail on the left (`sheet` band): wordmark, then numbered sections `01 Overview`, `02 Clean`, `03 Projects`, `04 Apps & Memory`, `05 Health`, `06 History`, each with a mono caption ("DISK / RECLAIMABLE"); the selected section is an `ink` block with `onInk` text. ⌘1–⌘6 switch sections. Footer: update banner (when one exists), battery-saver marker, Weekly report, Settings. Each page starts with a sheet header: `storagehub ——— PAGE / PART ——— 2026`.
 
 ## 7. Morning greeting
 - Small panel near the menu bar (or a notification, user setting). Hairline outline, `plate` fill, auto-dismiss after about 20 s unless hovered.
@@ -214,3 +214,6 @@ Safe-tier permanent deletion remains an explicit Settings toggle, off by default
 
 ### Phase 2 input and lifecycle safeguards
 App/process names, suggestions, confirmation titles and never-suggest labels render as bounded plain text through `DisplayText`. Control and bidi scalars appear as visible escapes. The underlying bundle paths and process keys are unchanged. Unknown last-use information stays blank and never authorizes a suggestion; activity predating the current launch is also insufficient. High CPU badges require a continuous measured interval, not a high rolling average alone. A background collection preference is an explicit sampling subscriber; with it off and both surfaces hidden, the Core scheduler has no timer. Quit identity failures disable the action until fresh data is available; audit failures are shown as errors, never hidden.
+
+### Projects page
+Two tabs: **Projects** and **Clean up · <size>**. Projects shows "Your projects" (tracked: name, kinds in mono caps, `~/path`, last activity, stale badge, reclaimable size, Reveal, Stop tracking for exact roots) and "Found on this Mac" (same row with **Add**, plus **Add all**). A banner offers "Search them too" when Desktop, Documents or Downloads were skipped. Searching shows a small spinner in the tab bar, never above the list. Clean up is the artifact list with sort and selection, unchanged.

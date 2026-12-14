@@ -58,6 +58,7 @@ final class AppModel {
     let memory: MemoryModel
     let history: HistoryModel
     let health: HealthModel
+    let projects = ProjectsModel()
     let updates: UpdateModel
     @ObservationIgnored let scheduler = Scheduler()
     /// Set by an always-present view so non-view code (notifications, panels) can open windows.
@@ -112,6 +113,7 @@ final class AppModel {
         Task { await loadCachedState() }
         scheduler.start(model: self)
         health.powerSaving = { [weak self] in self?.isSavingPower ?? false }
+        projects.app = self
     }
 
     // MARK: - Derived
