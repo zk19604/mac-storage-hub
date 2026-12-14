@@ -25,18 +25,24 @@ mac-storage-hub/
 │   ├── SAFETY.md             deletion rules, risk tiers, review checklist
 │   ├── CLEANUP_TARGETS.md    target registry spec (every target, path, tier, method)
 │   ├── PRIVACY_AND_AI.md     LLM payload, redaction, structured output contract
-│   ├── DISTRIBUTION.md       ad-hoc signing, DMG, Gatekeeper guide
+│   ├── DISTRIBUTION.md       ad-hoc signing, DMG, Gatekeeper guide, releases
+│   ├── SECURITY_CHECKS.md    what the heuristics do and don't do
+│   ├── PERFORMANCE.md        measured idle cost
+│   ├── QA.md                 manual QA matrix
+│   ├── audits/               per-phase audits + final.md (STRIDE)
 │   └── DECISIONS.md          ADR log
 ├── App/
 │   └── StorageHub/           Xcode app target (thin SwiftUI)
 │       ├── App/              @main, app lifecycle, dependency wiring
 │       ├── MenuBar/          MenuBarExtra popover views
-│       ├── MainWindow/       Overview, Clean, Project artifacts, History, preview sheet
+│       ├── Design/           Theme.swift: grid-sheet tokens and components (light + dark)
+│       ├── MainWindow/       index rail, Overview, Clean, Project artifacts, Apps & Memory, History, preview sheet
+│       ├── Health/           Health page, baseline review, sensor diagnostics
 │       ├── Greeting/         floating morning panel
 │       ├── Report/           weekly report window + charts
-│       ├── Settings/         preferences, project roots, AI config
-│       ├── Onboarding/       FDA explainer, optional AI step
-│       └── Resources/        assets, Info.plist, entitlements
+│       ├── Settings/         six-tab settings
+│       ├── Onboarding/       FDA explainer
+│       └── Resources/        Assets.xcassets (AppIcon), Info.plist (no entitlements file: no sandbox)
 ├── Packages/
 │   ├── StorageHubCore/       UI-free logic (Swift package)
 │   │   ├── Sources/StorageHubCore/
@@ -45,14 +51,19 @@ mac-storage-hub/
 │   │   │   ├── Cleaner/      preview, trash/delete executor, clean log
 │   │   │   ├── Processes/    libproc sampler, system memory, grouping, ProcessMonitor, QuitAdvisor, QuitCoordinator, ActionLog
 │   │   │   ├── Threats/      signature checks, persistence baseline + diff
-│   │   │   ├── Thermal/      ThermalMonitor (public API)
-│   │   │   ├── Snapshots/    SnapshotStore (GRDB), migrations, models
-│   │   │   ├── Scheduler/    wake/unlock listeners, greeting + weekly rules
-│   │   │   └── Insights/     TemplateReport, LLMProvider(s), redaction, recommendations
+│   │   │   ├── Thermal/      ThermalLog, sensor output parser, helper provider
+│   │   │   ├── Snapshots/    DailySnapshot, FileSnapshotStore (JSON per day), SnapshotRecorder
+│   │   │   ├── Scheduler/    greeting + weekly report policies
+│   │   │   ├── Insights/     ReportComposer, GreetingComposer (templates; no LLM yet)
+│   │   │   ├── Power/        battery saver + polling schedule
+│   │   │   ├── Update/       opt-in GitHub Releases check
+│   │   │   └── Diagnostics/  redacted diagnostics report
 │   │   └── Tests/StorageHubCoreTests/   unit tests + Fixtures/
-│   └── StorageHubSensors/    OPTIONAL private-API temps/fans (isolated, fail-soft)
+│   └── StorageHubSensors/    storagehub-sensors helper: private-API temps/fans, separate sandboxed process
 ├── project.yml               XcodeGen spec (the .xcodeproj is generated, not committed)
-├── scripts/                  test-core, typecheck-app, measure-cpu; later sign, make-dmg (shell)
+├── scripts/                  test-core, typecheck-app, measure-cpu, build-dmg, bump-version, make-icon
+├── tests/scripts/            shell tests for the scripts
+├── .github/workflows/ci.yml  build + test only, actions pinned by SHA
 └── .gitignore
 ```
 
@@ -109,21 +120,16 @@ Files in `Processes/`. Everything below the app layer is UI-free and tested with
 - **Quitting** (`QuitCoordinator` actor, `AppTerminator` protocol, real adapter `AppActivityMonitor`): `NSRunningApplication.terminate()`, then poll up to 10 s. If still running, it returns a `PendingForceQuit` token; `forceQuit` accepts only that token, once, after the user confirms data loss. The adapter re-verifies pid + sampled Mach start stamp + exact bundle id, bundle path and launch date before every action. `forceQuit(token, confirmed:)` defaults to refusal; a timed-out one-use token and explicit confirmation are both required. Duplicate PID actions are refused before suspension. Every action requires a durable pending `ActionLog` record before termination; completion failures are reported and the pending record remains. `ActionLog` reuses the protocol-backed, no-follow, 0600, locked, fsynced audit storage.
 
 ### 5.4 Threat heuristics (alert-only)
-Signals: unsigned / ad-hoc signed binaries with sustained high CPU/RAM; execution from `/tmp`, hidden folders, or randomized Application Support paths; system-name mimicry; **persistence diff** of `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, and login items versus a first-run baseline. Signature checks via `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidity`. Output is a `Finding { severity, reason, evidence, suggestedActions: [reveal, quit] }`. Nothing is auto-acted on.
+`Threats/`: `PathClassifier` (temp, hidden, random Application Support, system-name masquerade), `CachedSignatureEvaluator` over a Security.framework backend (stamp = dev/inode/size/mtime/ctime, timeout, ≤ 4 in flight), `BoundedPlistReader` (no-follow, non-blocking, 1 MiB, depth/object pre-scan), `PersistenceScanner` + `PersistenceDiff` against a user-reviewed baseline, `ThreatRules` → `Finding { id, severity, title, explanation, evidence, signals, actions }`, `TrustAllowlist` (path + code identity or team), `SecurityMonitor` actor orchestrating checks (≤ 400 processes, ≤ 500 findings). Login items (SMAppService) are not enumerated: there is no public API. Nothing is auto-acted on (ADR 043).
 
 ### 5.5 Thermal and sensors
-v1 ships `ProcessInfo.thermalState` (+ change notifications). `StorageHubSensors` is a separate package for temps/fan RPM via IOKit/HID; sensor keys vary by chip, so it is probed at runtime, version-guarded, and wrapped so any failure yields `nil`. Reference: exelban/Stats.
+`ProcessInfo.thermalState` and its change notification feed a `ThermalLog` (transitions only, 2,000 events) summarised per day. Temperatures and fans come from `Packages/StorageHubSensors`, built as the `storagehub-sensors` tool embedded in `Contents/MacOS`, run through `ProcessRunner` with a 3 s timeout and parsed by `SensorOutputParser` (ADR 042). Off by default.
+
+### 5.5b Power, updates, diagnostics (Phase 6)
+`PollingSchedule` decides battery saver (auto/on/off) and every non-sampling interval (×3 when saving; sensors paused). `UpdateChecker` + `HTTPClient` protocol: the app's only network call, opt-in, GitHub Releases for one repository, release-page links on github.com only (ADR 045). `Redactor`/`DiagnosticsReport` build the "Copy diagnostics" text. `DataReset` removes only StorageHub's folders through `PathSafety`.
 
 ### 5.6 Snapshots and history
-SQLite (GRDB). Tables (indicative):
-- `daily_snapshot(date, free_bytes, total_bytes, avg_ram, peak_ram, thermal_events)`
-- `category_size(date, target_id, bytes)`
-- `app_usage(date, bundle_id_hash_or_name, avg_footprint, peak_footprint)`
-- `clean_log(id, ts, target_id, path_count, bytes_reclaimed, mode, errors)`
-- `finding(id, ts, kind, severity, reason, dismissed)`
-- `persistence_baseline(path, hash, first_seen)`
-- `meta(key, value)` (lastGreetingDate, lastReportDate, schema version)
-Migrations are versioned and forward-only. Target IDs are foreign keys by convention, so they are a stable contract.
+One JSON file per day in `~/Library/Application Support/StorageHub/history/` (ADR 038), not SQLite: `day-YYYY-MM-DD.json` holding a `DailySnapshot` (free/total, reclaimable by category, safe reclaimable, bytes reclaimed, memory avg/peak, pressure events, top apps, thermal and security summaries). `FileSnapshotStore` reads and writes through `PrivateDirectoryStorage` (descriptor-relative, no-follow, 0600/0700, size caps, atomic rename, `flock`ed updates). Retention 90/180/400 days, anchored to existing history (ADR 040). The clean log stays `clean-log.jsonl`, quits `action-log.jsonl`; security state lives in `security/` (`persistence-baseline.json`, `allowlist.json`).
 
 ### 5.7 Scheduler
 - Triggers: `NSWorkspace.didWakeNotification`, `com.apple.screenIsUnlocked` (distributed), app launch, login.

@@ -1,0 +1,30 @@
+# Build and test only. No secrets, no publishing, read-only token.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # Pinned by commit SHA (actions/checkout v7.0.1).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Core tests
+        run: scripts/test-core.sh
+      - name: Type-check app sources
+        run: scripts/typecheck-app.sh
+      - name: Script tests
+        run: tests/scripts/test-scripts.sh
+      - name: Build app
+        run: |
+          brew install xcodegen
+          xcodegen
+          xcodebuild -scheme StorageHub -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

@@ -19,12 +19,14 @@ Guidance for AI coding agents (Claude Code, Codex, others) working in this repo.
 | Cleaning | `.../Cleaner` | Preview, trash/delete, log. Highest-risk code: needs tests for every path |
 | Processes | `.../Processes` | libproc sampling, grouping, quit heuristic |
 | Threat heuristics | `.../Threats` | Signature checks, persistence diff. Alert-only |
-| Thermal | `.../Thermal` | Public `thermalState` only |
+| Thermal | `.../Thermal` | Public `thermalState` log; parses (never runs private code for) sensor output |
 | Sensors (private API) | `Packages/StorageHubSensors` | Isolated, optional, fail-soft |
-| Snapshots | `.../Snapshots` | SQLite via GRDB, migrations |
+| Snapshots | `.../Snapshots` | JSON per day via `PrivateDirectoryStorage` (ADR 038) |
 | Scheduler | `.../Scheduler` | Wake/unlock, greeting and weekly-report logic |
-| Insights | `.../Insights` | Template report, LLM providers, redaction, Keychain |
-| App UI | `App/StorageHub` | SwiftUI only; no business logic |
+| Insights | `.../Insights` | Template report and greeting (LLM providers not built) |
+| Power, Update, Diagnostics | `.../Power`, `.../Update`, `.../Diagnostics` | Battery saver; the only network call (opt-in); redaction |
+| App UI | `App/StorageHub` | SwiftUI only; no business logic. Visual tokens only from `Design/Theme.swift` |
+| Release | `scripts/`, `tests/scripts`, `.github/workflows` | Shell scripts with `set -euo pipefail`, every expansion quoted (tested) |
 
 ## Suggested agent roles
 

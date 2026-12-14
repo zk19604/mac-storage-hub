@@ -47,9 +47,11 @@ APP="$BUILD_DIR/Build/Products/Release/StorageHub.app"
 
 printf '==> Signing with identity %s\n' "$SIGN_IDENTITY"
 # Inner helper first, then the app (--deep is kept for nested code Xcode may add).
-codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/MacOS/storagehub-sensors"
-codesign --force --deep --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
+# Hardened runtime on both: blocks DYLD_* injection and debugger attach by other processes.
+codesign --force --options runtime --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/MacOS/storagehub-sensors"
+codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
+codesign -dv "$APP" 2>&1 | grep -q 'flags=.*runtime' || die "hardened runtime flag missing"
 
 printf '==> Checking bundle contents\n'
 STRAY="$(find "$APP" \( -name '.git' -o -name '.env*' -o -name '*.log' -o -name '.DS_Store' -o -name '*.p12' -o -name '*.pem' -o -name '*.dSYM' \) -print)"

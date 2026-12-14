@@ -37,6 +37,19 @@ struct MenuBarLabel: View {
                 NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }?.level = .floating
             }
         }
+        // Screenshot harness (Debug only): `-open-section clean -force-appearance dark -onboardingCompleted YES`.
+        // The last one uses the argument domain, so nothing is persisted.
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-force-appearance"), i + 1 < args.count, let mode = AppearanceMode(rawValue: args[i + 1]) {
+                NSApp.appearance = mode.nsAppearance
+            }
+            if let i = args.firstIndex(of: "-open-section"), i + 1 < args.count {
+                model.mainSection = MainSection.allCases.first { $0.rawValue.lowercased().hasPrefix(args[i + 1].lowercased()) } ?? .overview
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
         #endif
     }
 }

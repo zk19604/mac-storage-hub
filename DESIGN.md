@@ -2,11 +2,11 @@
 
 Product and UX design. Architecture lives in `ARCHITECTURE.md`.
 
-Visual direction is inspired by [Hairline](https://github.com/lucasmarkes/hairline): thin-line, monochrome, structure drawn with strokes instead of fills, color, or shadow. Information first, ornament never.
+Visual direction: a **printed technical sheet** (ADR 039). Paper or carbon plate, hairline grid cells, mono uppercase captions in the corners, one wide heavy numeral per screen, `/asides in slashes/`, and a single signal red asterisk. Structure is drawn with strokes, not fills, colour or shadow (the thin-line idea started from [Hairline](https://github.com/lucasmarkes/hairline)). Information first, ornament never. `App/StorageHub/Design/Theme.swift` is the single source for every token below.
 
 ## 1. Principles
 1. **Lines, not surfaces.** Structure comes from hairline strokes and whitespace. No cards with fills, no shadows, no gradients.
-2. **Black and white only.** One neutral ramp. No accent color, no semantic red/green/amber. Meaning is carried by glyph, weight, dash pattern, and words.
+2. **Ink and one signal red.** One neutral ramp plus `signal` red, reserved for the asterisk mark, warnings and high severity, and the destructive confirm. Red never carries meaning alone: there is always a glyph or a word. No green/amber.
 3. **Calm utility.** A menu bar tool that earns its place. No nagging, no dashboards for their own sake.
 4. **Trust over cleverness.** Always show exactly what will happen first: real paths, real sizes, plain language.
 5. **Honest.** Heuristics are labeled as heuristics. The AI suggests; the user decides.
@@ -24,19 +24,24 @@ Visual direction is inspired by [Hairline](https://github.com/lucasmarkes/hairli
 
 Strokes stay thin at every size; never scale stroke width with the container.
 
-### Neutral ramp (zinc-style, from Hairline)
-| Token | Dark | Light | Role |
+### Palette (light / dark)
+| Token | Light | Dark | Role |
 |---|---|---|---|
-| `plate` | `#101014` | `#FFFFFF` | window/popover background. Opaque: a plate hides what is behind it (no vibrancy) |
-| `hi` | `#FAFAFA` | `#09090B` | primary text, active/selected strokes, key numbers |
-| `edge` | `#A1A1AA` | `#52525B` | silhouettes, secondary text, default control outlines |
-| `mid` | `#52525B` | `#A1A1AA` | dividers, chart axes, tertiary text |
-| `lo` | `#27272A` | `#E4E4E7` | receding elements, gridlines, disabled outlines |
+| `paper` | `#E6E6E3` | `#0F0F10` | window, popover and sheet background (opaque) |
+| `sheet` | `#EFEFEC` | `#171718` | header bands, the index rail, footers |
+| `ink` | `#111111` | `#ECECE8` | primary text, key numbers, active strokes, selected rail item fill |
+| `graphite` | `#4E4E4C` | `#A3A3A0` | secondary text and captions (≥ 4.5:1 on paper) |
+| `rule` | `#9C9C98` | `#3C3C3E` | grid lines, dividers, cell frames |
+| `faint` | `#CFCFCB` | `#262628` | row separators, chart gridlines, disabled outlines |
+| `signal` | `#E5412D` | `#FF523B` | the asterisk, warnings/high severity, the destructive confirm |
+| `onInk` | `#F4F4F1` | `#0F0F10` | text on `ink` or `signal` fills |
 
-Follow system appearance (auto / light / dark). Dark is the reference design.
+Appearance follows the system, or Settings › General › Appearance (system / light / dark).
 
 ### Type
-- Labels and prose: SF Pro (system), regular and medium only.
+- Captions: SF Mono medium, UPPERCASE, tracked ~12% (`MonoLabel`), like the sheet's corner labels.
+- The one numeral per screen and page titles: SF Pro **Expanded Black/Bold** (`Theme.display`, `Theme.title`).
+- Prose: SF Pro (system), regular and semibold.
 - Numbers, sizes, paths, IDs: SF Mono, tabular digits, so columns align.
 - Scale: 11 / 12 / 13 / 15 / 20 pt. One large numeral allowed per screen (free space, report headline).
 - Case: sentence case. Small uppercase labels with letter-spacing for section headers only.
@@ -104,11 +109,12 @@ All surfaces use `plate` with a 1-hairline `mid` outline. No window shadow beyon
 - States via glyph, not color: normal, low space (glyph gains an inner dash), thermal serious+ (glyph with a tick mark), finding present (small dot).
 - Click opens the popover. Right-click: Refresh, Settings, Quit.
 
-## 6. Popover (about 360 x 480)
-Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. Active tab is `hi` with a `stroke.line` underline; others `edge`.
+## 6. Popover (340 pt wide)
+Header band: `storagehub` wordmark, a rule, then three tabs as mono text separated by slashes: **STORAGE / APPS / HEALTH**. Active tab is `ink` with a 1 pt underline; others `graphite`. A red asterisk appears in the band when there are unseen medium/high findings. Footer: Open · Settings · Quit.
 
 ### Storage tab
-- Header: capacity rail (see gauge) and "212 GB free · 14.2 GB reclaimable (safe)".
+- "FREE SPACE" caption, free space as the display numeral, a capacity rail (hairline track, ink fill, ruler ticks every 10%, red fill above 90% used), then "SAFE TO CLEAN" and **Quick clean**, which always opens the preview.
+- The main window's Clean page has the full list:
 - Rows grouped by category with small-caps section headers (Dev tools, Xcode, Docker, Python, System, Stale projects). Each row: checkbox, name, risk glyph, size in mono right-aligned.
 - Primary action **Review & clean…** opens the preview sheet; it never cleans directly.
 - **Select safe items** ticks every safe row, then still goes through the preview.
@@ -118,10 +124,10 @@ Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. 
 - Scrollable tree: target → exact paths → sizes, hairline-indented. Total pinned at the bottom with a `stroke.strong` rule above it.
 - Mode, two-option segmented outline: **Move to Trash** (default) / **Delete permanently** (requires a second confirmation).
 - Docker volumes in their own section, unchecked, each individually tickable with a one-line warning.
-- Buttons: **Cancel** (default focus) · **Clean 23 items · 14.2 GB** (solid, the only filled element).
+- Buttons: **Cancel** (default focus) · **Move to Trash 23 items · 14.2 GB**, solid `signal` red: the only red-filled control in the app.
 - After: result sheet with reclaimed bytes, failures listed, "Items are in Trash" hint.
 
-### Memory block (Phase 2; the popover is not yet tabbed)
+### Apps tab
 - Header "MEMORY" with the pressure mark on the right: `○` normal, `◐` warning, `●` critical, plus the word.
 - Stacked memory bar (no legend), "9.8 GB used of 16 GB" in mono.
 - Top three apps by memory: name, footprint in mono, **Quit** (graceful). In flight: "Quitting…"; if still running after 10 s: **Force Quit…**, which opens the confirmation.
@@ -134,14 +140,15 @@ Three tabs as a text row separated by hairlines: **Storage · Apps · Health**. 
 - Footer: process count, how many processes could not be inspected (permissions, exits or malformed metadata), StorageHub's own memory and 5-minute CPU, current sampling interval.
 - Force quit confirmation: "Force quit Slack?" / "…didn't quit within 10 seconds. It may be waiting for you to save. Force quitting closes it immediately and any unsaved work will be lost." Buttons **Cancel** (default) and **Force Quit Slack**.
 
-### Apps tab (later, when the popover gets tabs)
-- Same rows as the table above, condensed; sort by memory (default), CPU, or uptime via text toggles.
+### Health tab (popover) and Health page (main window)
+- Thermal state as the display word plus a 4-step bar (nominal / fair / serious / critical; serious and above in red with an asterisk); plain-language meaning beneath; minutes elevated today.
+- Optional temperatures (experimental) as mono readouts; Diagnostics sheet lists raw sensors.
+- Startup-item baseline: a one-line banner until reviewed; review sheet lists every item with signature and preliminary severity.
+- Findings: severity as three bars plus the word (high in red), title, subject path in mono, "Why?" expands the explanation and evidence; **Reveal**, **Open plist**, **Quit…** (confirmation), **Mark trusted** / **Accept change**, **Dismiss**.
+- Persistent footnote: "/heuristics, not antivirus/" with pointers to KnockKnock, BlockBlock and XProtect.
 
-### Health tab
-- Thermal state as a word plus a 4-step line scale (nominal / fair / serious / critical) with a marker tick; plain-language meaning beneath.
-- Optional temps and fans as mono readouts with a thin sparkline.
-- Findings list: severity dots, reason, evidence in mono, **Reveal in Finder** / **Quit**, **Dismiss**.
-- Persistent footnote: "Heuristic checks, not antivirus."
+## 6b. Main window
+An index rail on the left (`sheet` band): wordmark, then numbered sections `01 Overview` … `06 History`, each with a mono caption ("DISK / RECLAIMABLE"); the selected section is an `ink` block with `onInk` text. ⌘1–⌘6 switch sections. Footer: update banner (when one exists), battery-saver marker, Weekly report, Settings. Each page starts with a sheet header: `storagehub ——— PAGE / PART ——— 2026`.
 
 ## 7. Morning greeting
 - Small panel near the menu bar (or a notification, user setting). Hairline outline, `plate` fill, auto-dismiss after about 20 s unless hovered.
