@@ -68,23 +68,22 @@ struct AppsMemoryView: View {
 
     var body: some View {
         let memory = model.memory
-        VStack(spacing: 0) {
+        SheetPage(parts: ["apps", "memory"]) {
             header(memory)
                 .padding(20)
-            Divider()
+            Rule()
             if !memory.suggestions.isEmpty {
                 suggestions(memory)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
-                Divider()
+                Rule()
             }
             table(memory)
-            Divider()
+            Rule()
             footer(memory)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
         }
-        .navigationTitle("Apps & Memory")
         .searchable(text: $query, placement: .toolbar, prompt: "Search apps and processes")
         .forceQuitConfirmation($forceQuitTarget, memory: memory)
         .background(WindowVisibilityReporter { model.memory.setVisible(.mainWindow, $0) })
@@ -98,8 +97,8 @@ struct AppsMemoryView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if let stats = memory.memory {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(MemoryFormat.bytes(stats.usedBytes)).font(.system(size: 20, design: .monospaced))
-                        Text("used of \(MemoryFormat.bytes(stats.totalBytes))").foregroundStyle(.secondary)
+                        DisplayFigure(value: MemoryFormat.bytes(stats.usedBytes), size: 40)
+                        MonoLabel("used of \(MemoryFormat.bytes(stats.totalBytes))", size: 10)
                     }
                     HStack(spacing: 12) {
                         PressureMark(pressure: memory.pressure)
@@ -122,7 +121,7 @@ struct AppsMemoryView: View {
     private func chart(_ stats: MemoryStats) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("LAST HOUR").font(.caption2).tracking(1).foregroundStyle(.secondary)
+                MonoLabel("last hour", size: 9)
                 Spacer()
                 if stats.timeline.count > 1 {
                     Text("avg \(MemoryFormat.bytes(stats.avgUsedBytes)) · peak \(MemoryFormat.bytes(stats.peakUsedBytes))")
@@ -135,16 +134,16 @@ struct AppsMemoryView: View {
                     ForEach(stats.timeline) { point in
                         LineMark(x: .value("Time", point.date), y: .value("Used", Double(point.usedBytes) / Self.gib))
                             .lineStyle(StrokeStyle(lineWidth: 0.9))
-                            .foregroundStyle(Color.primary)
+                            .foregroundStyle(Theme.ink)
                     }
                     RuleMark(y: .value("Total", total))
                         .lineStyle(StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(Theme.rule)
                 }
                 .chartYScale(domain: 0...max(total, 1))
                 .chartYAxis {
                     AxisMarks(position: .leading) { value in
-                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.secondary.opacity(0.3))
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.faint)
                         AxisValueLabel { Text("\(value.as(Double.self).map { Int($0) } ?? 0) GB").font(.caption2.monospaced()) }
                     }
                 }
@@ -170,7 +169,8 @@ struct AppsMemoryView: View {
     private func suggestions(_ memory: MemoryModel) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("SUGGESTED TO QUIT").font(.caption2).tracking(1).foregroundStyle(.secondary)
+                SignalMark(size: 9)
+                MonoLabel("suggested to quit", size: 9, color: Theme.ink)
                 Spacer()
                 Text("Heuristic: memory, time since last used, uptime, CPU").font(.caption2).foregroundStyle(.secondary)
             }
@@ -186,7 +186,7 @@ struct AppsMemoryView: View {
             }
         }
         .padding(10)
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.6), lineWidth: 0.5))
+        .overlay(Rectangle().strokeBorder(Theme.ink, lineWidth: Theme.line))
     }
 
     // MARK: - Table
@@ -239,7 +239,7 @@ struct AppsMemoryView: View {
                     if let badge = row.badge {
                         Text(badge).font(.caption)
                             .padding(.horizontal, 5).padding(.vertical, 1)
-                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary, lineWidth: 0.5))
+                            .overlay(Rectangle().strokeBorder(Theme.ink, lineWidth: Theme.hairline))
                     }
                     Spacer(minLength: 0)
                     // Only apps that can be asked to quit: not Finder, Dock, StorageHub or background processes.
@@ -251,6 +251,7 @@ struct AppsMemoryView: View {
             }
             .width(min: 150, ideal: 170)
         }
+        .scrollContentBackground(.hidden)
         .contextMenu(forSelectionType: AppRow.ID.self) { ids in
             if let id = ids.first, let row = find(id, in: rows) {
                 contextMenu(for: row, memory: memory)
@@ -273,7 +274,7 @@ struct AppsMemoryView: View {
             if group.isRegularApp {
                 Button("Never Suggest Quitting \(DisplayText.escaped(group.displayName))") { memory.neverSuggest(group) }
             }
-            Divider()
+            Rule()
         }
         if let path = row.revealPath {
             Button("Reveal in Finder") { memory.reveal(path) }
@@ -379,7 +380,7 @@ struct AppsMemoryView: View {
                 Text("every \(Int(interval)) s")
             }
         }
-        .font(.caption.monospacedDigit())
-        .foregroundStyle(.secondary)
+        .font(Theme.mono(10))
+        .foregroundStyle(Theme.graphite)
     }
 }

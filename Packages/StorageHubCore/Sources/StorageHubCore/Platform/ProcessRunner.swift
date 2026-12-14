@@ -56,16 +56,21 @@ extension ProcessRunner {
 public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
     private let searchDirectories: [String]
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    /// `extraTrustedDirectories` lets the app run its own bundled helpers by absolute path
+    /// (Contents/MacOS); they are not added to the child's PATH.
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, extraTrustedDirectories: [String] = []) {
         searchDirectories = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin",
                              home.path + "/.cargo/bin", home.path + "/.bun/bin", home.path + "/.local/bin"]
+        trustedAbsoluteDirectories = extraTrustedDirectories.filter { $0.hasPrefix("/") && !$0.split(separator: "/").contains("..") }
     }
+
+    private let trustedAbsoluteDirectories: [String]
 
     func resolve(_ name: String) -> String? {
         guard !name.isEmpty, !name.utf8.contains(0) else { return nil }
         if name.contains("/") {
             guard name.hasPrefix("/"), !name.split(separator: "/").contains(".."),
-                  searchDirectories.contains((name as NSString).deletingLastPathComponent) else { return nil }
+                  (searchDirectories + trustedAbsoluteDirectories).contains((name as NSString).deletingLastPathComponent) else { return nil }
             return FileManager.default.isExecutableFile(atPath: name) ? name : nil
         }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._+-"))

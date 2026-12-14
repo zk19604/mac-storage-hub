@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum FindingSeverity: Int, Codable, Sendable, Comparable, CaseIterable {
@@ -12,12 +13,40 @@ public enum FindingAction: String, Codable, Sendable {
 
 public enum ThreatSignal: String, Codable, Sendable, CaseIterable {
     case tempLocation, hiddenDirectory, randomAppSupport, masquerade, deletedExecutable
-    case unsigned, adHoc, invalidSignature
+    case unsigned, unsignedPackage, adHoc, invalidSignature
     case sustainedCPU, highMemory
     case newPersistence, changedPersistence, removedPersistence, persistenceTargetMissing, relativeProgramPath
 
     /// 1 weak, 2 moderate, 3 strong.
-    public var weight: Int { 0 }
+    public var weight: Int {
+        switch self {
+        case .hiddenDirectory, .randomAppSupport, .adHoc, .unsignedPackage, .sustainedCPU, .highMemory, .relativeProgramPath,
+             .persistenceTargetMissing, .removedPersistence, .changedPersistence: 1
+        case .tempLocation, .unsigned, .deletedExecutable, .newPersistence: 2
+        case .masquerade, .invalidSignature: 3
+        }
+    }
+
+    public var phrase: String {
+        switch self {
+        case .tempLocation: "runs from a temporary folder"
+        case .hiddenDirectory: "runs from a hidden folder"
+        case .randomAppSupport: "lives in a randomly named Application Support folder"
+        case .masquerade: "uses the name of a macOS system process outside the system folders"
+        case .deletedExecutable: "its program file has been deleted while it runs"
+        case .unsigned: "is not code-signed"
+        case .unsignedPackage: "is unsigned, as package-manager builds often are"
+        case .adHoc: "is only ad-hoc signed (no developer identity)"
+        case .invalidSignature: "has a broken code signature"
+        case .sustainedCPU: "has used a lot of CPU for several minutes"
+        case .highMemory: "is using a lot of memory"
+        case .newPersistence: "was added as a launch item since your reviewed baseline"
+        case .changedPersistence: "changed since your reviewed baseline"
+        case .removedPersistence: "was removed since your reviewed baseline"
+        case .persistenceTargetMissing: "points at a program that does not exist"
+        case .relativeProgramPath: "uses a relative or ~ path, which launchd does not expand"
+        }
+    }
 }
 
 public struct Finding: Codable, Sendable, Equatable, Identifiable {
@@ -38,15 +67,111 @@ public struct Finding: Codable, Sendable, Equatable, Identifiable {
 }
 
 public enum PathClassifier {
-    public static func signals(path: String, home: String) -> Set<ThreatSignal> { [] }
-    public static func looksRandom(_ component: String) -> Bool { false }
-    public static let systemNames: Set<String> = []
+    /// Dot-folders used by common developer tools; running from them is normal.
+    static let knownDevDotDirectories: Set<String> = [
+        ".cargo", ".rustup", ".nvm", ".npm", ".pnpm", ".bun", ".deno", ".volta", ".fnm", ".pyenv", ".rbenv", ".rvm",
+        ".sdkman", ".gradle", ".m2", ".local", ".vscode", ".vscode-insiders", ".cursor", ".windsurf", ".docker",
+        ".orbstack", ".colima", ".ollama", ".claude", ".codex", ".asdf", ".mise", ".gem", ".go", ".kube", ".dotnet",
+        ".swiftpm", ".pub-cache", ".conda", ".pixi", ".rye", ".uv", ".juliaup", ".ghcup", ".cabal", ".stack", ".nix-profile",
+        ".zed", ".oh-my-zsh", ".fig", ".warp", ".tmux", ".terraform.d",
+    ]
+
+    public static let systemNames: Set<String> = [
+        "launchd", "kernel_task", "windowserver", "loginwindow", "finder", "dock", "systemuiserver", "mds", "mds_stores",
+        "mdworker", "mdworker_shared", "cfprefsd", "trustd", "syslogd", "sharingd", "coreaudiod", "configd", "distnoted",
+        "securityd", "opendirectoryd", "notifyd", "usereventagent", "bluetoothd", "airportd", "powerd", "hidd", "sshd",
+        "cron", "softwareupdated", "xprotect", "xprotectservice", "mrt", "nsurlsessiond", "rapportd", "apsd", "locationd",
+        "fseventsd", "diskarbitrationd", "coreservicesd", "lsd", "secd", "tccd", "amfid", "syspolicyd", "taskgated", "kextd",
+    ]
+
+    static let systemPrefixes = ["/System/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/usr/lib/", "/bin/", "/sbin/",
+                                 "/Library/Apple/", "/private/var/db/", "/Library/Developer/CommandLineTools/"]
+
+    public static func signals(path: String, home: String) -> Set<ThreatSignal> {
+        guard path.hasPrefix("/") else { return [] }
+        var signals: Set<ThreatSignal> = []
+        let lower = path.lowercased()
+        if ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/"].contains(where: lower.hasPrefix) {
+            signals.insert(.tempLocation)
+        }
+        // Per-user temporary folders: /private/var/folders/xx/yyyy/T/...
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if parts.count > 5, (parts[0] == "private" && parts[1] == "var" && parts[2] == "folders" && parts[5] == "T") {
+            signals.insert(.tempLocation)
+        } else if parts.count > 4, parts[0] == "var", parts[1] == "folders", parts[4] == "T" {
+            signals.insert(.tempLocation)
+        }
+        // Hidden folders (not the executable's own name, and not known developer tool folders).
+        for component in parts.dropLast() where component.hasPrefix(".") && component.count > 1 {
+            if !knownDevDotDirectories.contains(component.lowercased()) { signals.insert(.hiddenDirectory); break }
+        }
+        for base in [home + "/Library/Application Support/", "/Library/Application Support/"] where path.hasPrefix(base) {
+            if let folder = path.dropFirst(base.count).split(separator: "/").first, looksRandom(String(folder)) {
+                signals.insert(.randomAppSupport)
+            }
+        }
+        if let name = parts.last?.lowercased(), systemNames.contains(name),
+           !systemPrefixes.contains(where: path.hasPrefix) {
+            signals.insert(.masquerade)
+        }
+        return signals
+    }
+
+    /// UUIDs, long hex, or long mixed alphanumerics with few vowels: the shape of generated names.
+    public static func looksRandom(_ component: String) -> Bool {
+        let scalars = Array(component.unicodeScalars)
+        guard scalars.count >= 8, scalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "-" }) else { return false }
+        let hex = CharacterSet(charactersIn: "0123456789abcdefABCDEF-")
+        if scalars.count >= 12, scalars.allSatisfy(hex.contains), scalars.contains(where: { CharacterSet.decimalDigits.contains($0) }) {
+            return true
+        }
+        let letters = scalars.filter { CharacterSet.letters.contains($0) }
+        let digits = scalars.filter { CharacterSet.decimalDigits.contains($0) }.count
+        let vowels = letters.filter { "aeiouAEIOU".unicodeScalars.contains($0) }.count
+        let upper = letters.filter { CharacterSet.uppercaseLetters.contains($0) }.count
+        let mixedCase = upper > 0 && upper < letters.count
+        // Real words have vowels; generated tokens mix case and digits.
+        return scalars.count >= 10 && digits >= 2 && mixedCase && Double(vowels) / Double(max(1, letters.count)) < 0.25
+    }
 }
 
 public enum ThreatAssessor {
     /// One signal is always `info`. Escalation needs signals to combine.
-    public static func severity(_ signals: Set<ThreatSignal>) -> FindingSeverity { .info }
-    public static func signals(for signature: SignatureInfo) -> Set<ThreatSignal> { [] }
+    public static func severity(_ signals: Set<ThreatSignal>) -> FindingSeverity {
+        guard signals.count >= 2 else { return .info }
+        // CPU and memory are one dimension ("heavy"); together they still weigh 1.
+        let heavy = signals.contains(.sustainedCPU) && signals.contains(.highMemory) ? 1 : 0
+        let score = signals.reduce(0) { $0 + $1.weight } - heavy
+        switch score {
+        case 6...: return .high
+        case 4...: return .medium
+        case 3...: return .low
+        default: return .info
+        }
+    }
+
+    /// Package managers install unsigned or linker-signed binaries routinely. These folders are user-writable,
+    /// so the signal is weakened, not dropped.
+    static let packagePrefixes = ["/opt/homebrew/", "/usr/local/Cellar/", "/usr/local/opt/", "/usr/local/Caskroom/",
+                                  "/opt/local/", "/nix/store/", "/opt/pkg/"]
+
+    public static func signals(for signature: SignatureInfo, path: String) -> Set<ThreatSignal> {
+        var result = signals(for: signature)
+        if result.contains(.unsigned), packagePrefixes.contains(where: path.hasPrefix) {
+            result.remove(.unsigned)
+            result.insert(.unsignedPackage)
+        }
+        return result
+    }
+
+    public static func signals(for signature: SignatureInfo) -> Set<ThreatSignal> {
+        switch signature.kind {
+        case .unsigned: [.unsigned]
+        case .adHoc: [.adHoc]
+        case .invalid: [.invalidSignature]
+        case .apple, .appStore, .developerID, .otherCertificate, .unknown: []
+        }
+    }
 }
 
 public struct TrustEntry: Codable, Sendable, Equatable, Hashable {
@@ -63,12 +188,27 @@ public struct TrustEntry: Codable, Sendable, Equatable, Hashable {
 public struct TrustAllowlist: Codable, Sendable, Equatable {
     public static let maxEntries = 1000
     public var entries: [TrustEntry] = []
-    public init(entries: [TrustEntry] = []) { self.entries = entries }
+    public init(entries: [TrustEntry] = []) { self.entries = Array(entries.prefix(Self.maxEntries)) }
 
-    public func trusts(path: String, signature: SignatureInfo?) -> Bool { false }
-    public static func entry(path: String, signature: SignatureInfo, now: Date) -> TrustEntry? { nil }
+    public func trusts(path: String, signature: SignatureInfo?) -> Bool {
+        guard let signature else { return false }
+        return entries.contains { entry in
+            guard entry.path == path else { return false }
+            if let identity = entry.codeIdentity, let current = signature.codeIdentity, identity == current { return true }
+            if let team = entry.teamID, team == signature.teamID, [.developerID, .appStore, .apple].contains(signature.kind) { return true }
+            return false
+        }
+    }
+
+    /// Prefers team identity for properly signed code (survives updates), else the exact code identity.
+    public static func entry(path: String, signature: SignatureInfo, now: Date) -> TrustEntry? {
+        if let team = signature.teamID, [.developerID, .appStore].contains(signature.kind) {
+            return TrustEntry(path: path, codeIdentity: signature.codeIdentity, teamID: team, addedAt: now)
+        }
+        guard let identity = signature.codeIdentity, !identity.isEmpty else { return nil }
+        return TrustEntry(path: path, codeIdentity: identity, teamID: nil, addedAt: now)
+    }
 }
-
 /// Inputs for process checks: plain values gathered from Phase 2 samples.
 public struct ProcessFacts: Sendable {
     public var pid: Int32
@@ -89,8 +229,85 @@ public struct ProcessFacts: Sendable {
 public enum ThreatRules {
     public static let highMemoryBytes: UInt64 = 2 << 30
     public static let sustainedCPUSeconds: TimeInterval = 300
+    static let disclaimer = "This is a heuristic, not an antivirus verdict."
 
-    public static func assess(process: ProcessFacts, home: String, allowlist: TrustAllowlist) -> Finding? { nil }
+    static func text(_ s: String, _ limit: Int = 300) -> String { Bounded.string(DisplayText.escaped(s), limit) }
+
+    static func stableID(_ kind: Finding.Kind, _ subject: String) -> String {
+        kind.rawValue + ":" + SHA256.hash(data: Data(subject.utf8)).prefix(10).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func explanation(_ subject: String, _ signals: [ThreatSignal]) -> String {
+        let phrases = signals.map(\.phrase)
+        let list = phrases.count <= 1 ? phrases.joined() : phrases.dropLast().joined(separator: ", ") + " and " + phrases.last!
+        return text("\(subject) \(list). \(disclaimer)", 1000)
+    }
+
+    public static func assess(process: ProcessFacts, home: String, allowlist: TrustAllowlist) -> Finding? {
+        guard !process.path.isEmpty, !allowlist.trusts(path: process.path, signature: process.signature) else { return nil }
+        var signals = PathClassifier.signals(path: process.path, home: home)
+        if let signature = process.signature { signals.formUnion(ThreatAssessor.signals(for: signature, path: process.path)) }
+        if !process.executableExists { signals.insert(.deletedExecutable) }
+        if process.sustainedHighCPUSeconds >= sustainedCPUSeconds { signals.insert(.sustainedCPU) }
+        if process.footprintBytes >= highMemoryBytes { signals.insert(.highMemory) }
+        // Resource use alone is Phase 2's business, not a security finding.
+        guard !signals.subtracting([.sustainedCPU, .highMemory, .adHoc, .unsignedPackage]).isEmpty else { return nil }
+        let ordered = ThreatSignal.allCases.filter(signals.contains)
+        let name = text(process.name.isEmpty ? (process.path as NSString).lastPathComponent : process.name, 120)
+        var evidence = ["Path: " + text(process.path, 600), "PID: \(process.pid)"]
+        if let signature = process.signature {
+            evidence.append("Signature: " + signature.kind.label + (signature.teamID.map { " (team " + text($0, 40) + ")" } ?? ""))
+        }
+        if signals.contains(.sustainedCPU) { evidence.append("High CPU for \(Int(process.sustainedHighCPUSeconds / 60)) min") }
+        if signals.contains(.highMemory) { evidence.append("Memory: \(ByteFormat.memory(process.footprintBytes))") }
+        var actions: [FindingAction] = [.revealInFinder, .quit]
+        if let signature = process.signature, TrustAllowlist.entry(path: process.path, signature: signature, now: Date()) != nil {
+            actions.append(.markTrusted)
+        }
+        return Finding(id: stableID(.process, process.path), kind: .process, severity: ThreatAssessor.severity(signals),
+                       title: text("\(name): " + ordered.first!.phrase, 300), explanation: explanation(name, ordered),
+                       evidence: evidence, actions: actions, subjectPath: process.path, programPath: process.path,
+                       signals: ordered, signature: process.signature, pid: process.pid)
+    }
+
     public static func assess(change: PersistenceChange, programSignature: SignatureInfo?, programExists: Bool,
-                              home: String, allowlist: TrustAllowlist) -> Finding? { nil }
+                              home: String, allowlist: TrustAllowlist) -> Finding? {
+        let item = change.item
+        if let program = item.program, item.programIsAbsolute, allowlist.trusts(path: program, signature: programSignature) { return nil }
+        var signals: Set<ThreatSignal>
+        switch change.kind {
+        case .added: signals = [.newPersistence]
+        case .modified: signals = [.changedPersistence]
+        case .removed: signals = [.removedPersistence]
+        }
+        if change.kind != .removed {
+            if let program = item.program {
+                if item.programIsAbsolute {
+                    signals.formUnion(PathClassifier.signals(path: program, home: home))
+                    if !programExists { signals.insert(.persistenceTargetMissing) }
+                    if let signature = programSignature { signals.formUnion(ThreatAssessor.signals(for: signature, path: program)) }
+                } else {
+                    signals.insert(.relativeProgramPath)
+                }
+            }
+            // A plist can also be planted with a launchd-ish file name; the masquerade check uses the program.
+            signals.remove(.deletedExecutable)
+        }
+        let ordered = ThreatSignal.allCases.filter(signals.contains)
+        let label = text(item.label ?? (item.plistPath as NSString).lastPathComponent, 160)
+        var evidence = ["Plist: " + text(item.plistPath, 600), "Location: " + item.scope.label]
+        if let program = item.program { evidence.append("Program: " + text(program, 600)) }
+        if let signature = programSignature { evidence.append("Signature: " + signature.kind.label) }
+        if let error = item.parseError { evidence.append("Note: " + text(error, 200)) }
+        var actions: [FindingAction] = change.kind == .removed ? [] : [.openPlist, .revealInFinder]
+        if change.kind != .removed, let program = item.program, item.programIsAbsolute, let signature = programSignature,
+           TrustAllowlist.entry(path: program, signature: signature, now: Date()) != nil {
+            actions.append(.markTrusted)
+        }
+        let verb = change.kind == .added ? "New launch item" : change.kind == .modified ? "Changed launch item" : "Removed launch item"
+        return Finding(id: stableID(.persistence, change.kind.rawValue + item.plistPath + item.contentHash), kind: .persistence,
+                       severity: ThreatAssessor.severity(signals), title: text("\(verb): \(label)", 300),
+                       explanation: explanation("This launch item", ordered), evidence: evidence, actions: actions,
+                       subjectPath: item.plistPath, programPath: item.program, signals: ordered, signature: programSignature, pid: nil)
+    }
 }

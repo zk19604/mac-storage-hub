@@ -22,15 +22,22 @@ struct PreviewSheet: View {
     private func preview(_ plan: CleanPlan) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.settings.dryRun ? "Preview (dry run)" : "Review before cleaning").font(.title2.bold())
-                Text("\(plan.runnableItems.count) actions · about \(ByteFormat.string(plan.estimatedBytes)). Nothing changes until you confirm.")
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    SignalMark(size: 12)
+                    MonoLabel(model.settings.dryRun ? "preview / dry run" : "preview / confirm", size: 10, color: Theme.ink)
+                }
+                Text(model.settings.dryRun ? "Dry run" : "Review before cleaning").font(Theme.title(22))
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    DisplayFigure(value: ByteFormat.string(plan.estimatedBytes), size: 34)
+                    Aside(text: "\(plan.runnableItems.count) actions · nothing changes until you confirm")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            Divider()
+            Rule()
             if plan.items.isEmpty {
-                ContentUnavailableView("Nothing to clean", systemImage: "checkmark.circle")
+                SheetEmptyState(title: "Nothing to clean", detail: "every selected item is already empty").padding(16)
+                Spacer()
             } else {
                 List {
                     ForEach([RiskTier.safe, .review], id: \.self) { tier in
@@ -39,13 +46,14 @@ struct PreviewSheet: View {
                             Section {
                                 ForEach(items) { PlanRow(item: $0) }
                             } header: {
-                                HStack { RiskBadge(risk: tier); Text(tier == .safe ? "Regenerable caches" : "Review carefully") }
+                                HStack { RiskBadge(risk: tier); MonoLabel(tier == .safe ? "regenerable caches" : "review carefully", size: 9) }
                             }
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
             }
-            Divider()
+            Rule()
             footer(plan)
         }
     }
@@ -54,25 +62,31 @@ struct PreviewSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             if plan.duplicatesRemoved > 0 {
                 Text("\(plan.duplicatesRemoved) overlapping item(s) were merged so nothing is counted twice.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Theme.body(11)).foregroundStyle(Theme.graphite)
             }
             if plan.usesTrash && !model.settings.dryRun {
-                Label("Items moved to the Trash only free space once you empty the Trash.", systemImage: "trash")
-                    .font(.callout).foregroundStyle(.secondary)
+                Aside(text: "items moved to the Trash only free space once you empty the Trash")
             }
             if plan.usesPermanentDelete && !model.settings.dryRun {
-                Toggle("I understand permanently deleted items can't be recovered", isOn: $confirmedPermanent)
+                HStack(spacing: 8) {
+                    SheetCheckbox(isOn: $confirmedPermanent, label: "I understand permanently deleted items can't be recovered")
+                    Text("I understand permanently deleted items can't be recovered").font(Theme.body(12))
+                }
             }
             HStack {
                 // Cancel is the escape/default-dismiss action; the destructive button is never the default.
                 Button("Cancel") { model.dismissSheet() }
+                    .buttonStyle(.sheetSecondary)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Preview only") { model.execute(dryRun: true) }
+                    .buttonStyle(.sheetQuiet)
                     .disabled(plan.isEmpty)
+                // The only solid red control in the app: the destructive confirm.
                 Button(primaryLabel(plan), role: model.settings.dryRun ? nil : .destructive) {
                     model.execute(dryRun: model.settings.dryRun)
                 }
+                .buttonStyle(model.settings.dryRun ? .sheetPrimary : .sheetDestructive)
                 .disabled(plan.isEmpty || (plan.usesPermanentDelete && !model.settings.dryRun && !confirmedPermanent))
             }
         }
@@ -89,11 +103,11 @@ struct PreviewSheet: View {
     private func progress(_ plan: CleanPlan) -> some View {
         VStack(spacing: 14) {
             Spacer()
-            ProgressView(value: Double(model.liveResults.count), total: Double(max(1, plan.items.count)))
+            ProgressLine(fraction: Double(model.liveResults.count) / Double(max(1, plan.items.count)))
                 .frame(width: 360)
-            Text(model.currentItemName.map { "Cleaning \($0)…" } ?? "Finishing…")
-            Text("\(model.liveResults.count) of \(plan.items.count) done").font(.callout).foregroundStyle(.secondary)
-            Button("Stop") { model.cancelCleaning() }
+            Text(verbatim: model.currentItemName.map { "Cleaning \(DisplayText.escaped($0))…" } ?? "Finishing…").font(Theme.body(13))
+            MonoLabel("\(model.liveResults.count) of \(plan.items.count) done", size: 10)
+            Button("Stop") { model.cancelCleaning() }.buttonStyle(.sheetSecondary)
             Spacer()
         }
     }
@@ -107,7 +121,7 @@ private struct PlanRow: View {
             HStack {
                 Text(DisplayText.escaped(item.name))
                 Spacer()
-                Text(ByteFormat.string(item.estimatedBytes)).monospacedDigit()
+                Text(ByteFormat.string(item.estimatedBytes)).font(Theme.mono(12))
             }
             if case .removeContents(let root, _) = item.action, !item.previewedChildren.isEmpty {
                 Text(DisplayText.escaped(root.path)).font(.caption.monospaced()).textSelection(.enabled)
@@ -121,17 +135,17 @@ private struct PlanRow: View {
             HStack(spacing: 6) {
                 Text(item.method.label)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(item.method == .permanent ? Color.red : Color.secondary)
+                    .foregroundStyle(item.method == .permanent ? Theme.signal : Theme.graphite)
                 if case .command(_, let fallback) = item.action, !fallback.isEmpty {
                     Text("· falls back to \(item.fallbackMethod.label.lowercased()) if the tool isn't installed")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             if let refusal = item.refusal {
-                Label("Blocked: \(DisplayText.escaped(refusal))", systemImage: "hand.raised.fill").font(.caption).foregroundStyle(.red)
+                Label("Blocked: \(DisplayText.escaped(refusal))", systemImage: "hand.raised.fill").font(.caption).foregroundStyle(Theme.signal)
             }
             ForEach(item.warnings, id: \.self) {
-                Label(DisplayText.escaped($0), systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                Label(DisplayText.escaped($0), systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Theme.ink)
             }
         }
         .padding(.vertical, 2)
@@ -149,9 +163,10 @@ private struct ResultsView: View {
                 if let error = report.loggingError {
                     Label(error, systemImage: "exclamationmark.triangle")
                 }
-                Text(report.dryRun ? "Dry run complete. Nothing was changed." : "Cleanup finished").font(.title2.bold())
+                MonoLabel(report.dryRun ? "dry run / complete" : "cleanup / finished", size: 10, color: Theme.ink)
+                Text(report.dryRun ? "Nothing was changed." : "Cleanup finished").font(Theme.title(22))
                 if !report.dryRun {
-                    Text("Reclaimed \(ByteFormat.string(report.reclaimedBytes))").font(.headline)
+                    DisplayFigure(value: ByteFormat.string(report.reclaimedBytes), caption: "reclaimed", size: 34)
                     if let delta = report.freeSpaceDelta {
                         Text("Free space changed by \(delta >= 0 ? "+" : "-")\(ByteFormat.string(abs(delta))) (measured)")
                             .foregroundStyle(.secondary)
@@ -162,14 +177,14 @@ private struct ResultsView: View {
                                   systemImage: "trash")
                                 .font(.callout)
                             Spacer()
-                            Button("Empty Trash…") { model.prepareEmptyTrash() }
+                            Button("Empty Trash…") { model.prepareEmptyTrash() }.buttonStyle(.sheetSecondary)
                         }
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            Divider()
+            Rule()
             List(report.results) { result in
                 HStack(alignment: .top) {
                     Image(systemName: symbol(result.outcome)).foregroundStyle(color(result.outcome))
@@ -178,13 +193,14 @@ private struct ResultsView: View {
                         Text(DisplayText.escaped(describe(result.outcome))).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text(ByteFormat.string(report.dryRun ? result.bytesEstimated : result.bytesReclaimed)).monospacedDigit()
+                    Text(ByteFormat.string(report.dryRun ? result.bytesEstimated : result.bytesReclaimed)).font(Theme.mono(12))
                 }
             }
-            Divider()
+            .scrollContentBackground(.hidden)
+            Rule()
             HStack {
                 Spacer()
-                Button("Done") { model.dismissSheet() }.keyboardShortcut(.defaultAction)
+                Button("Done") { model.dismissSheet() }.buttonStyle(.sheetPrimary).keyboardShortcut(.defaultAction)
             }
             .padding(16)
         }
@@ -202,10 +218,10 @@ private struct ResultsView: View {
 
     private func color(_ o: ItemOutcome) -> Color {
         switch o {
-        case .succeeded: .green
-        case .dryRun, .skipped: .secondary
-        case .partial: .orange
-        case .failed, .refused: .red
+        case .succeeded: Theme.ink
+        case .dryRun, .skipped: Theme.graphite
+        case .partial: Theme.ink
+        case .failed, .refused: Theme.signal
         }
     }
 

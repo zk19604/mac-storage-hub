@@ -22,6 +22,12 @@ targets:
       - path: App/StorageHub
     dependencies:
       - package: StorageHubCore
+      # Isolated private-API sensor reader, run as a child process (ADR 042).
+      - target: storagehub-sensors
+        embed: true
+        codeSign: false
+        copy:
+          destination: executables
     info:
       path: App/StorageHub/Resources/Info.plist
       properties:
@@ -41,6 +47,20 @@ targets:
         CODE_SIGNING_REQUIRED: YES
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_STRICT_CONCURRENCY: complete
+  storagehub-sensors:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Packages/StorageHubSensors/Sources/storagehub-sensors
+    dependencies:
+      - sdk: IOKit.framework
+    settings:
+      base:
+        PRODUCT_NAME: storagehub-sensors
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        SKIP_INSTALL: YES
+        SWIFT_STRICT_CONCURRENCY: minimal
 schemes:
   StorageHub:
     build:

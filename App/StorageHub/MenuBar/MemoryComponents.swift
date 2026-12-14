@@ -29,11 +29,11 @@ struct MemoryBar: View {
                 HStack(spacing: 0) {
                     ForEach(parts) { part in
                         Rectangle()
-                            .fill(Color.primary.opacity(part.opacity))
+                            .fill(Theme.ink.opacity(part.opacity))
                             .frame(width: proxy.size.width * fraction(part.bytes))
                     }
                 }
-                .overlay(Rectangle().strokeBorder(Color.secondary, lineWidth: 0.5))
+                .overlay(Rectangle().strokeBorder(Theme.rule, lineWidth: Theme.hairline))
             }
             .frame(height: 8)
             if showLegend {
@@ -59,10 +59,10 @@ struct MemoryBar: View {
     private func legendItem(_ part: Part) -> some View {
         HStack(spacing: 4) {
             Rectangle()
-                .fill(Color.primary.opacity(part.opacity))
-                .overlay(Rectangle().strokeBorder(Color.secondary, lineWidth: 0.5))
+                .fill(Theme.ink.opacity(part.opacity))
+                .overlay(Rectangle().strokeBorder(Theme.rule, lineWidth: Theme.hairline))
                 .frame(width: 8, height: 8)
-            Text(part.name).foregroundStyle(.secondary)
+            Text(part.name).foregroundStyle(Theme.graphite)
             Text(MemoryFormat.bytes(part.bytes)).monospacedDigit()
         }
         .font(.caption)
@@ -91,8 +91,9 @@ struct PressureMark: View {
             Text(glyph)
             Text("pressure \(pressure.label)")
         }
-        .font(.caption)
-        .foregroundStyle(pressure == .normal ? .secondary : .primary)
+        .font(Theme.label(10))
+        .textCase(.uppercase)
+        .foregroundStyle(pressure == .normal ? Theme.graphite : (pressure == .critical ? Theme.signal : Theme.ink))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Memory pressure \(pressure.label)")
     }
@@ -113,16 +114,19 @@ struct QuitControl: View {
             case .quitting:
                 HStack(spacing: 4) {
                     ProgressView().controlSize(.mini)
-                    Text("Quitting…").foregroundStyle(.secondary)
+                    Text("Quitting…").foregroundStyle(Theme.graphite)
                 }
             case .stillRunning:
                 Button("Force Quit…") { onForceQuit(group) }
+                    .buttonStyle(.sheet(.primary))
                     .help("\(DisplayText.escaped(group.displayName)) is still running, maybe waiting on a save dialog.")
             case .failed(let message):
                 Button("Couldn't quit") { memory.dismissQuitError(group.id) }
+                    .buttonStyle(.sheet(.quiet))
                     .help(message)
             case nil:
                 Button("Quit") { memory.quit(group.id) }
+                    .buttonStyle(.sheet(.secondary))
                     .disabled(!memory.canQuit(group))
                     .help(memory.canQuit(group) ? "Ask \(DisplayText.escaped(group.displayName)) to quit. It can still ask you to save." : "")
             }

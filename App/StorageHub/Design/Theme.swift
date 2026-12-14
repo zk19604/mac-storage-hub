@@ -325,3 +325,100 @@ struct SheetEmptyState: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+// MARK: - Controls
+
+/// Square outline; checked draws an inner filled square (DESIGN.md "Checkboxes").
+struct SheetCheckbox: View {
+    @Binding var isOn: Bool
+    var label: String
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            ZStack {
+                Rectangle().strokeBorder(enabled ? Theme.ink : Theme.rule, lineWidth: Theme.line)
+                if isOn { Rectangle().fill(Theme.ink).padding(3) }
+            }
+            .frame(width: 14, height: 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "selected" : "not selected")
+        .accessibilityAddTraits(.isToggle)
+    }
+}
+
+/// Text-row tabs separated by slashes; active is ink with an underline.
+struct SheetTabs<Tab: Hashable>: View {
+    let tabs: [(Tab, String)]
+    @Binding var selection: Tab
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(Array(tabs.enumerated()), id: \.offset) { index, item in
+                if index > 0 { MonoLabel("/", size: 11) }
+                Button { selection = item.0 } label: {
+                    VStack(spacing: 3) {
+                        MonoLabel(item.1, size: 11, color: selection == item.0 ? Theme.ink : Theme.graphite)
+                        Rectangle().fill(selection == item.0 ? Theme.ink : .clear).frame(height: Theme.line)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == item.0 ? [.isSelected, .isButton] : .isButton)
+            }
+        }
+    }
+}
+
+/// Label left, value right in mono, hairline beneath.
+struct SheetRow<Leading: View, Trailing: View>: View {
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            leading
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { Rule(color: Theme.faint) }
+    }
+}
+
+/// Outlined one-line banner for things like missing Full Disk Access. Never a modal.
+struct SheetBanner<Actions: View>: View {
+    let text: String
+    var mark = true
+    @ViewBuilder var actions: Actions
+    var body: some View {
+        HStack(spacing: 8) {
+            if mark { SignalMark(size: 10) }
+            Text(verbatim: text).font(Theme.body(12))
+            Spacer()
+            actions
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .overlay(Rectangle().strokeBorder(Theme.ink, lineWidth: Theme.line))
+    }
+}
+
+/// Thin progress line, as DESIGN.md asks for scans.
+struct ProgressLine: View {
+    let fraction: Double
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Theme.faint)
+                Rectangle().fill(Theme.ink).frame(width: proxy.size.width * min(1, max(0, fraction.isFinite ? fraction : 0)))
+            }
+        }
+        .frame(height: 2)
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(Int(fraction * 100)) percent")
+    }
+}

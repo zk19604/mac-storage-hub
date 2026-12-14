@@ -7,32 +7,39 @@ struct CleanView: View {
     private static let cacheRowLimit = 25
 
     var body: some View {
-        VStack(spacing: 0) {
-            List {
-                if model.needsFullDiskAccess {
-                    fdaBanner
-                }
-                if model.lastScanDate == nil {
-                    ContentUnavailableView("Scan first", systemImage: "magnifyingglass",
-                                           description: Text("Run a scan from Overview to see what can be cleaned."))
-                }
-                ForEach(TargetCategory.allCases.filter { $0 != .projectArtifacts }, id: \.self) { category in
-                    let rows = rows(in: category)
-                    if !rows.isEmpty {
-                        Section(category.displayName) {
-                            ForEach(rows, id: \.id) { TargetRow(target: $0) }
-                            if category == .system, cacheOverflow > 0, !showAllCaches {
-                                Button("Show \(cacheOverflow) more app caches") { showAllCaches = true }
-                                    .buttonStyle(.link)
+        SheetPage(parts: ["clean", "caches", "tools"]) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if model.needsFullDiskAccess {
+                        SheetBanner(text: "Some locations need Full Disk Access to be measured.") {
+                            Button("Grant access") { model.openFullDiskAccessSettings() }.buttonStyle(.sheet(.primary))
+                        }
+                        .padding(.bottom, 14)
+                    }
+                    if model.lastScanDate == nil {
+                        SheetEmptyState(title: "Scan first", detail: "run a scan from Overview to see what can be cleaned")
+                    }
+                    ForEach(TargetCategory.allCases.filter { $0 != .projectArtifacts }, id: \.self) { category in
+                        let rows = rows(in: category)
+                        if !rows.isEmpty {
+                            GridCell(label: category.displayName, caption: ByteFormat.string(rows.reduce(0) { $0 + (model.scan(for: $1)?.bytes ?? 0) })) {
+                                VStack(spacing: 0) {
+                                    ForEach(rows, id: \.id) { TargetRow(target: $0) }
+                                    if category == .system, cacheOverflow > 0, !showAllCaches {
+                                        Button("Show \(cacheOverflow) more app caches") { showAllCaches = true }
+                                            .buttonStyle(.sheet(.quiet))
+                                            .padding(.top, 6)
+                                    }
+                                }
                             }
+                            .padding(.bottom, -Theme.hairline)
                         }
                     }
                 }
+                .padding(18)
             }
-            Divider()
             footer
         }
-        .navigationTitle("Clean")
     }
 
     private func rows(in category: TargetCategory) -> [CleanupTarget] {
@@ -59,29 +66,25 @@ struct CleanView: View {
         }
     }
 
-    private var fdaBanner: some View {
-        HStack {
-            Image(systemName: "lock.shield").foregroundStyle(.orange)
-            Text("Some locations need Full Disk Access to be measured.")
-            Spacer()
-            Button("Grant access…") { model.openFullDiskAccessSettings() }
-        }
-        .padding(8)
-        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-    }
-
     private var footer: some View {
-        HStack {
-            Text("Selected: \(ByteFormat.string(model.selectedBytes))").font(.headline)
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                MonoLabel("selected", size: 9)
+                Text(ByteFormat.string(model.selectedBytes)).font(Theme.title(20))
+            }
             if model.selectionCount > 0 {
-                Text("(\(model.selectionCount) items)").foregroundStyle(.secondary)
+                Text("\(model.selectionCount) items").font(Theme.mono(11)).foregroundStyle(Theme.graphite)
             }
             Spacer()
-            Button("Review & Clean…") { model.prepareSelectionPlan() }
-                .buttonStyle(.borderedProminent)
+            Aside(text: "nothing is removed until you confirm the preview")
+            Button("Review & clean") { model.prepareSelectionPlan() }
+                .buttonStyle(.sheetPrimary)
                 .disabled(model.selectionCount == 0 || model.isPreparingPlan || model.isCleaning)
         }
-        .padding(12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(Theme.sheet)
+        .overlay(alignment: .top) { Rule() }
     }
 }
 
@@ -92,53 +95,58 @@ private struct TargetRow: View {
 
     var body: some View {
         let scan = model.scan(for: target)
-        HStack(spacing: 10) {
+        let unavailable = scan.map { $0.state != .ok } ?? true
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             if target.risk == .manual {
-                Image(systemName: "eye").foregroundStyle(.secondary).frame(width: 20)
+                Image(systemName: "eye").font(.system(size: 11, weight: .light)).frame(width: 14).foregroundStyle(Theme.graphite)
+                    .accessibilityHidden(true)
             } else {
-                Toggle("", isOn: Binding(
+                SheetCheckbox(isOn: Binding(
                     get: { model.selectedTargetIDs.contains(target.id) },
                     set: { on in
                         if on { model.selectedTargetIDs.insert(target.id) } else { model.selectedTargetIDs.remove(target.id) }
-                    }))
-                    .labelsHidden()
+                    }), label: "Select \(DisplayText.escaped(target.name))")
                     .disabled(!model.isSelectable(target))
-                    .accessibilityLabel("Select \(target.name)")
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(DisplayText.escaped(target.name))
+                Text(verbatim: DisplayText.escaped(target.name)).font(Theme.body(13))
+                    .foregroundStyle(unavailable ? Theme.graphite : Theme.ink)
                 if let note = note(for: scan) {
-                    Text(DisplayText.escaped(note)).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: DisplayText.escaped(note)).font(Theme.body(11)).foregroundStyle(Theme.graphite)
                 }
             }
             Spacer()
-            RiskBadge(risk: target.risk)
-            Text(sizeText(scan))
-                .monospacedDigit()
-                .frame(minWidth: 70, alignment: .trailing)
-
             if target.risk == .manual, let path = scan?.resolvedPaths.first {
-                Button("Reveal in Finder") { model.reveal(path) }
-                    .buttonStyle(.link)
+                Button("Reveal") { model.reveal(path) }.buttonStyle(.sheet(.quiet))
             }
             if scan?.state == .needsFullDiskAccess {
-                Button("Grant access…") { model.openFullDiskAccessSettings() }.buttonStyle(.link)
+                Button("Grant access") { model.openFullDiskAccessSettings() }.buttonStyle(.sheet(.quiet))
             }
-            Button { showInfo.toggle() } label: { Image(systemName: "info.circle") }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("About \(target.name)")
+            RiskBadge(risk: target.risk).frame(width: 96, alignment: .leading)
+            Text(sizeText(scan)).font(Theme.mono(12)).frame(minWidth: 76, alignment: .trailing)
+            Button { showInfo.toggle() } label: { Image(systemName: "info.circle").font(.system(size: 11, weight: .light)) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("About \(DisplayText.escaped(target.name))")
                 .popover(isPresented: $showInfo) { info(scan) }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) {
+            // Unavailable rows get a dashed rule, per DESIGN.md.
+            if unavailable {
+                Rectangle().stroke(Theme.rule, style: StrokeStyle(lineWidth: Theme.hairline, dash: [3, 3])).frame(height: Theme.hairline)
+            } else {
+                Rule(color: Theme.faint)
+            }
+        }
     }
 
     private func sizeText(_ scan: TargetScan?) -> String {
         guard let scan else { return "" }
         switch scan.state {
         case .ok: return scan.bytes == 0 && scan.detail != nil ? "" : ByteFormat.string(scan.bytes)
-        case .needsFullDiskAccess: return scan.bytes > 0 ? "≥ \(ByteFormat.string(scan.bytes))" : "--"
-        default: return "--"
+        case .needsFullDiskAccess: return scan.bytes > 0 ? "≥ \(ByteFormat.string(scan.bytes))" : "—"
+        default: return "—"
         }
     }
 
@@ -157,19 +165,23 @@ private struct TargetRow: View {
 
     private func info(_ scan: TargetScan?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(DisplayText.escaped(target.name)).font(.headline)
-            Text(DisplayText.escaped(target.explanation))
+            Text(verbatim: DisplayText.escaped(target.name)).font(Theme.title(15))
+            Text(verbatim: DisplayText.escaped(target.explanation)).font(Theme.body(12))
             if target.risk == .review {
-                Label("Review tier: opt in deliberately. Items go to the Trash by default.", systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.orange)
+                HStack(spacing: 6) {
+                    SignalMark(size: 9)
+                    Text("Review tier: opt in deliberately. Items go to the Trash by default.").font(Theme.body(11))
+                }
             }
             if let paths = scan?.resolvedPaths, !paths.isEmpty {
-                Divider()
-                ForEach(paths, id: \.self) { Text(DisplayText.escaped($0.path)).font(.caption.monospaced()).textSelection(.enabled) }
+                Rule()
+                ForEach(paths, id: \.self) { Text(verbatim: DisplayText.escaped($0.path)).font(Theme.mono(10)).textSelection(.enabled) }
             }
-            Text("ID: \(target.id)").font(.caption).foregroundStyle(.secondary)
+            MonoLabel("id: \(target.id)", size: 9)
         }
-        .padding()
+        .padding(14)
         .frame(width: 380, alignment: .leading)
+        .background(Theme.paper)
+        .foregroundStyle(Theme.ink)
     }
 }

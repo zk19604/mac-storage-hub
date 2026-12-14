@@ -5,7 +5,7 @@ struct ArtifactsView: View {
     @Environment(AppModel.self) private var model
     @State private var sort: Sort = .staleness
 
-    enum Sort: String, CaseIterable, Identifiable {
+    enum Sort: String, CaseIterable, Identifiable, Hashable {
         case staleness = "Staleness"
         case size = "Size"
         var id: String { rawValue }
@@ -35,68 +35,71 @@ struct ArtifactsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        SheetPage(parts: ["projects", "artifacts"]) {
             toolbar
-            Divider()
-            if model.artifacts.isEmpty {
-                ContentUnavailableView(
-                    model.lastScanDate == nil ? "Scan first" : "No project artifacts found",
-                    systemImage: "folder",
-                    description: Text(model.settings.projectRoots.isEmpty
-                        ? "Add project folders in Settings to look for node_modules, build output and virtualenvs."
-                        : "Nothing reclaimable found in your project folders."))
-            } else {
-                List {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if model.artifacts.isEmpty {
+                        SheetEmptyState(
+                            title: model.lastScanDate == nil ? "Scan first" : "No project artifacts found",
+                            detail: model.settings.projectRoots.isEmpty
+                                ? "add project folders in Settings to look for node_modules, build output and virtualenvs"
+                                : "nothing reclaimable in your project folders")
+                    }
                     ForEach(groups) { group in
-                        Section {
-                            ForEach(group.items) { ArtifactRow(artifact: $0) }
-                        } header: {
-                            HStack {
-                                Text(DisplayText.escaped(group.name)).font(.headline)
+                        GridCell(label: nil) {
+                            HStack(spacing: 8) {
+                                Text(verbatim: DisplayText.escaped(group.name)).font(Theme.title(15))
                                 if group.isStale { StaleBadge() }
                                 Spacer()
-                                Text("Last modified \(group.modified.formatted(date: .abbreviated, time: .omitted))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Text(ByteFormat.string(group.bytes)).font(.caption).monospacedDigit()
+                                MonoLabel("modified \(group.modified.formatted(date: .abbreviated, time: .omitted))", size: 9)
+                                Text(ByteFormat.string(group.bytes)).font(Theme.mono(12, weight: .semibold))
                             }
+                            VStack(spacing: 0) { ForEach(group.items) { ArtifactRow(artifact: $0) } }
                         }
+                        .padding(.bottom, -Theme.hairline)
                     }
                 }
+                .padding(18)
             }
-            Divider()
             footer
         }
-        .navigationTitle("Project artifacts")
     }
 
     private var toolbar: some View {
-        HStack {
-            Picker("Sort by", selection: $sort) {
-                ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 220)
+        HStack(spacing: 12) {
+            MonoLabel("sort", size: 9)
+            SheetTabs(tabs: Sort.allCases.map { ($0, $0.rawValue) }, selection: $sort)
             Spacer()
             Button("Select all stale") { model.selectAllStaleArtifacts() }
+                .buttonStyle(.sheet(.secondary))
                 .disabled(!model.artifacts.contains(where: \.isStale))
             Button("Clear") { model.clearArtifactSelection() }
+                .buttonStyle(.sheet(.quiet))
                 .disabled(model.selectedArtifactIDs.isEmpty)
         }
-        .padding(12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Rule() }
     }
 
     private var footer: some View {
         let selected = model.artifacts.filter { model.selectedArtifactIDs.contains($0.id) }
-        return HStack {
-            Text("Selected: \(ByteFormat.string(selected.reduce(0) { $0 + $1.bytes }))").font(.headline)
-            Text("Stale = no project activity for \(model.settings.staleDays)+ days. Items go to the Trash.")
-                .font(.caption).foregroundStyle(.secondary)
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                MonoLabel("selected", size: 9)
+                Text(ByteFormat.string(selected.reduce(0) { $0 + $1.bytes })).font(Theme.title(20))
+            }
+            Aside(text: "stale = no project activity for \(model.settings.staleDays)+ days · items go to the Trash")
             Spacer()
-            Button("Review & Clean…") { model.prepareSelectionPlan() }
-                .buttonStyle(.borderedProminent)
+            Button("Review & clean") { model.prepareSelectionPlan() }
+                .buttonStyle(.sheetPrimary)
                 .disabled(model.selectionCount == 0 || model.isPreparingPlan || model.isCleaning)
         }
-        .padding(12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(Theme.sheet)
+        .overlay(alignment: .top) { Rule() }
     }
 }
 
@@ -106,28 +109,25 @@ private struct ArtifactRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Toggle("", isOn: Binding(
+            SheetCheckbox(isOn: Binding(
                 get: { model.selectedArtifactIDs.contains(artifact.id) },
                 set: { on in
                     if on { model.selectedArtifactIDs.insert(artifact.id) } else { model.selectedArtifactIDs.remove(artifact.id) }
-                }))
-                .labelsHidden()
-                .accessibilityLabel("Select \(artifact.projectName) \(artifact.kind.displayName)")
+                }), label: "Select \(DisplayText.escaped(artifact.projectName)) \(artifact.kind.displayName)")
             VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(artifact.kind.displayName)
+                HStack(spacing: 8) {
+                    Text(artifact.kind.displayName).font(Theme.body(13))
                     RiskBadge(risk: .review)
                 }
-                Text(DisplayText.escaped(artifact.url.path))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: DisplayText.escaped(artifact.url.path))
+                    .font(Theme.mono(10)).foregroundStyle(Theme.graphite)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            Text(ByteFormat.string(artifact.bytes)).monospacedDigit()
-            Button { model.reveal(artifact.url) } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.borderless)
-                .help("Reveal in Finder")
-                .accessibilityLabel("Reveal in Finder")
+            Text(ByteFormat.string(artifact.bytes)).font(Theme.mono(12))
+            Button("Reveal") { model.reveal(artifact.url) }.buttonStyle(.sheet(.quiet))
         }
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { Rule(color: Theme.faint) }
     }
 }

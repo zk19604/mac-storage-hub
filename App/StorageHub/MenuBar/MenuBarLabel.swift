@@ -7,10 +7,13 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Group {
+            // Template symbol; a new medium/high finding swaps in the badged variant (shape, not colour).
+            let symbol = model.health.hasUnseenSerious ? "exclamationmark.triangle" : "internaldrive"
             if model.settings.menuBarTitleMode == .iconOnly {
-                Image(systemName: "internaldrive")
+                Image(systemName: symbol)
+                    .accessibilityLabel(model.health.hasUnseenSerious ? "StorageHub, new security findings" : "StorageHub")
             } else {
-                Label(model.menuBarTitle, systemImage: "internaldrive")
+                Label(model.menuBarTitle, systemImage: symbol)
             }
         }
         .task {

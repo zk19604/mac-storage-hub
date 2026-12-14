@@ -47,9 +47,32 @@ public struct ThermalLog: Sendable {
 
     public init() {}
 
-    public mutating func append(_ event: ThermalEvent) {}
+    /// Keeps transitions only, in time order. Older or repeated levels are dropped.
+    public mutating func append(_ event: ThermalEvent) {
+        if let last = events.last {
+            guard event.date >= last.date, event.level != last.level else { return }
+        }
+        events.append(event)
+        if events.count > Self.capacity { events.removeFirst(events.count - Self.capacity) }
+    }
 
     public func summary(for day: DayKey, calendar: Calendar, now: Date) -> ThermalSummary {
-        ThermalSummary(maxLevel: 0, elevatedSeconds: 0, eventCount: 0)
+        guard let start = calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day)),
+              let nextDay = calendar.date(byAdding: .day, value: 1, to: start) else {
+            return ThermalSummary(maxLevel: 0, elevatedSeconds: 0, eventCount: 0)
+        }
+        let end = min(nextDay, max(start, now))
+        // The level in force when the day began, then each change inside it.
+        var level = events.last { $0.date < start }?.level ?? .nominal
+        var cursor = start, maxLevel = level, elevated: TimeInterval = 0, count = 0
+        for event in events where event.date >= start && event.date < end {
+            if level >= .serious { elevated += event.date.timeIntervalSince(cursor) }
+            level = event.level
+            cursor = event.date
+            maxLevel = max(maxLevel, level)
+            count += 1
+        }
+        if level >= .serious { elevated += end.timeIntervalSince(cursor) }
+        return ThermalSummary(maxLevel: maxLevel.rawValue, elevatedSeconds: Int(max(0, elevated)), eventCount: count)
     }
 }

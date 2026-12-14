@@ -1,43 +1,42 @@
-import SwiftUI
 import StorageHubCore
+import SwiftUI
 
+/// Risk by glyph and word, never colour (DESIGN.md "Risk marks").
 struct RiskBadge: View {
     let risk: RiskTier
 
-    private var color: Color {
+    private var glyph: String {
         switch risk {
-        case .safe: .green
-        case .review: .orange
-        case .manual: .gray
+        case .safe: "○"
+        case .review: "◐"
+        case .manual: "●"
         }
     }
 
     private var label: String {
         switch risk {
-        case .safe: "Safe"
-        case .review: "Review"
-        case .manual: "Manual"
+        case .safe: "safe"
+        case .review: "review"
+        case .manual: "manual only"
         }
     }
 
     var body: some View {
-        // Text label as well as colour, so the tier isn't conveyed by colour alone.
-        Text(label)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color == .gray ? Color.secondary : color)
+        HStack(spacing: 4) {
+            Text(glyph).font(.system(size: 10))
+            MonoLabel(label, size: 9, color: risk == .safe ? Theme.graphite : Theme.ink)
+            if risk == .manual { Image(systemName: "lock").font(.system(size: 8, weight: .light)) }
+        }
+        .foregroundStyle(Theme.ink)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Risk: \(label)")
     }
 }
 
 struct StaleBadge: View {
     var body: some View {
-        Text("Stale")
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Color.orange.opacity(0.18), in: Capsule())
-            .foregroundStyle(.orange)
+        MonoLabel("stale", size: 9, color: Theme.ink)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .overlay(Rectangle().strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: Theme.hairline, dash: [2, 2])))
     }
 }

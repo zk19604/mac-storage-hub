@@ -11,21 +11,23 @@ struct MemorySection: View {
         let memory = model.memory
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("MEMORY").font(.caption2).tracking(1).foregroundStyle(.secondary)
+                MonoLabel("memory", size: 9)
                 Spacer()
                 PressureMark(pressure: memory.pressure)
             }
             if let stats = memory.memory {
                 MemoryBar(memory: stats, showLegend: false)
-                Text("\(MemoryFormat.bytes(stats.usedBytes)) used of \(MemoryFormat.bytes(stats.totalBytes))")
-                    .font(.callout.monospacedDigit())
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(MemoryFormat.bytes(stats.usedBytes)).font(Theme.title(20))
+                    MonoLabel("used of \(MemoryFormat.bytes(stats.totalBytes))", size: 9)
+                }
                 ForEach(memory.topApps) { group in
                     HStack(spacing: 8) {
-                        Text(verbatim: DisplayText.escaped(group.displayName)).lineLimit(1).truncationMode(.tail)
+                        Text(verbatim: DisplayText.escaped(group.displayName)).font(Theme.body(12)).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 4)
                         Text(MemoryFormat.bytes(group.footprintBytes))
-                            .font(.callout.monospaced())
-                            .foregroundStyle(.secondary)
+                            .font(Theme.mono(11))
+                            .foregroundStyle(Theme.graphite)
                         QuitControl(memory: memory, group: group) { forceQuitTarget = $0 }
                             .frame(minWidth: 44, alignment: .trailing)
                     }
@@ -34,11 +36,10 @@ struct MemorySection: View {
                     Button(action: openApps) {
                         Text(summary(memory)).multilineTextAlignment(.leading)
                     }
-                    .buttonStyle(.link)
-                    .font(.callout)
+                    .buttonStyle(.sheetQuiet)
                 }
             } else {
-                Text("Reading memory…").foregroundStyle(.secondary)
+                Aside(text: "reading memory")
             }
         }
         .forceQuitConfirmation($forceQuitTarget, memory: memory)

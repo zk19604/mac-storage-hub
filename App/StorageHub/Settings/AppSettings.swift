@@ -28,6 +28,10 @@ final class AppSettings {
         static let report = "reportSettings"
         static let reportState = "reportState"
         static let appearance = "appearance"
+        static let temperatures = "showTemperatures"
+        static let securityChecks = "securityChecksEnabled"
+        static let dismissedFindings = "dismissedFindings"
+        static let seenFindings = "seenFindings"
     }
 
     static let staleOptions = [14, 30, 60, 90]
@@ -65,6 +69,11 @@ final class AppSettings {
             NSApp?.appearance = appearance.nsAppearance
         }
     }
+    /// Experimental private-API temperatures via the isolated helper. Off by default.
+    var showTemperatures: Bool { didSet { defaults.set(showTemperatures, forKey: Key.temperatures) } }
+    var securityChecksEnabled: Bool { didSet { defaults.set(securityChecksEnabled, forKey: Key.securityChecks) } }
+    var dismissedFindings: [String] { didSet { defaults.set(dismissedFindings, forKey: Key.dismissedFindings) } }
+    var seenFindings: [String] { didSet { defaults.set(seenFindings, forKey: Key.seenFindings) } }
     /// Scheduler bookkeeping. Not user-facing, but kept here so "Reset history" can clear it.
     var greetingState: GreetingState { didSet { store(greetingState, Key.greetingState) } }
     var reportState: ReportState { didSet { store(reportState, Key.reportState) } }
@@ -107,6 +116,10 @@ final class AppSettings {
         greetingStyle = defaults.string(forKey: Key.greetingStyle).flatMap(GreetingStyle.init) ?? .panel
         report = Self.load(ReportSettings.self, Key.report, defaults) ?? ReportSettings()
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceMode.init) ?? .system
+        showTemperatures = defaults.bool(forKey: Key.temperatures)
+        securityChecksEnabled = defaults.object(forKey: Key.securityChecks) as? Bool ?? true
+        dismissedFindings = Array((defaults.stringArray(forKey: Key.dismissedFindings) ?? []).suffix(2000))
+        seenFindings = Array((defaults.stringArray(forKey: Key.seenFindings) ?? []).suffix(2000))
         greetingState = Self.load(GreetingState.self, Key.greetingState, defaults) ?? GreetingState()
         reportState = Self.load(ReportState.self, Key.reportState, defaults) ?? ReportState()
     }

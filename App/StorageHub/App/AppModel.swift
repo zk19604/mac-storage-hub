@@ -4,7 +4,7 @@ import Observation
 import StorageHubCore
 
 enum AppSheet: Identifiable {
-    case preview, onboarding
+    case preview, onboarding, baselineReview, sensorDiagnostics
     var id: Self { self }
 }
 
@@ -57,6 +57,7 @@ final class AppModel {
     let settings: AppSettings
     let memory: MemoryModel
     let history: HistoryModel
+    let health: HealthModel
     @ObservationIgnored let scheduler = Scheduler()
     /// Set by an always-present view so non-view code (notifications, panels) can open windows.
     @ObservationIgnored var openWindow: ((String) -> Void)?
@@ -85,6 +86,7 @@ final class AppModel {
         self.settings = settings
         memory = MemoryModel(settings: settings, paths: AppPaths.standard())
         history = HistoryModel(paths: AppPaths.standard())
+        health = HealthModel(settings: settings, paths: AppPaths.standard())
         let runner = LocalProcessRunner()
         let scanner = StorageScanner(fs: fs, runner: runner)
         let box = targetBox
@@ -173,6 +175,7 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(60))
                 self?.refreshDisk()
                 await self?.recordHistoryIfDue()
+                await self?.runSecurityCheckIfDue()
             }
         }
     }
@@ -200,8 +203,12 @@ final class AppModel {
             safeReclaimableBytes: lastScanDate == nil ? nil : safeReclaimableBytes,
             memory: stats.avgUsedBytes > 0 ? stats : nil, newPressureEvents: memory.takePressureEvents(),
             cleanEntries: Array(cleanHistory.prefix(5000)),
-            thermal: nil, security: nil)
+            thermal: health.thermalSummaryForToday, security: health.securitySummaryForToday)
         await self.history.record(inputs, force: force)
+    }
+
+    func runSecurityCheckIfDue(force: Bool = false) async {
+        await health.checkIfDue(groups: memory.snapshot?.groups ?? [], force: force)
     }
 
     /// Built from cached numbers only: no scan at unlock.
@@ -213,7 +220,7 @@ final class AppModel {
             now: Date(), freeBytes: diskSpace?.availableBytes, yesterdayFreeBytes: yesterday?.freeBytes,
             topAppName: top?.displayName, topAppBytes: top?.footprintBytes,
             safeReclaimableBytes: lastScanDate == nil ? nil : safeReclaimableBytes,
-            thermalLevel: nil), calendar: history.calendar)
+            thermalLevel: health.thermal.rawValue), calendar: history.calendar)
     }
 
     // MARK: - Startup

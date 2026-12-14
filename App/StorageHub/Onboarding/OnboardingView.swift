@@ -6,24 +6,34 @@ struct OnboardingView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to StorageHub").font(.title.bold())
-            Text("StorageHub finds caches and stale build folders you can safely remove. You always see exactly what will be removed before anything happens, and items go to the Trash by default.")
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Full Disk Access (optional)", systemImage: "lock.shield").font(.headline)
-                    Text("macOS hides some folders, such as the Trash and iOS backups, from apps. Without access StorageHub still works, but those items show \"Needs Full Disk Access\" instead of a size.")
-                    HStack {
-                        statusLabel
-                        Spacer()
-                        Button("Open Privacy Settings…") { model.openFullDiskAccessSettings() }
-                    }
-                    Text("Turn on StorageHub under Privacy & Security > Full Disk Access. macOS may ask you to reopen the app.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(4)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                SignalMark(size: 12)
+                MonoLabel("storage + memory + health", size: 10)
+                Spacer()
+                MonoLabel("/a disk hygiene sheet/", size: 10)
             }
+            .padding(.bottom, 14)
+            Text("storagehub").font(Theme.display(48))
+            Aside(text: "a careful cleaner for your mac")
+                .padding(.bottom, 18)
+            GridCell(label: "how it works") {
+                Text("StorageHub finds caches and stale build folders you can safely remove. You always see exactly what will be removed before anything happens, and items go to the Trash by default.")
+                    .font(Theme.body(13))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            GridCell(label: "full disk access", caption: "optional") {
+                Text("macOS hides some folders, such as the Trash and iOS backups, from apps. Without access StorageHub still works, but those items show \"Needs Full Disk Access\" instead of a size.")
+                    .font(Theme.body(13))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    statusLabel
+                    Spacer()
+                    Button("Open privacy settings") { model.openFullDiskAccessSettings() }.buttonStyle(.sheet(.secondary))
+                }
+                Aside(text: "turn on StorageHub under Privacy & Security › Full Disk Access; macOS may ask you to reopen the app")
+            }
+            .padding(.top, -Theme.hairline)
 
             HStack {
                 Spacer()
@@ -32,11 +42,14 @@ struct OnboardingView: View {
                     model.dismissSheet()
                     if model.lastScanDate == nil { model.startScan() }
                 }
+                .buttonStyle(.sheetPrimary)
                 .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 18)
         }
-        .padding(24)
-        .frame(width: 520)
+        .padding(28)
+        .frame(width: 560)
+        .background(Theme.paper)
         .onAppear { model.refreshFDA() }
         // The user flips the switch in System Settings, then comes back.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -47,9 +60,9 @@ struct OnboardingView: View {
     @ViewBuilder
     private var statusLabel: some View {
         switch model.fdaStatus {
-        case .granted: Label("Access granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case .denied: Label("Not granted", systemImage: "xmark.circle").foregroundStyle(.orange)
-        case .unknown: Label("Couldn't tell", systemImage: "questionmark.circle").foregroundStyle(.secondary)
+        case .granted: MonoLabel("○ access granted", size: 10, color: Theme.ink)
+        case .denied: HStack(spacing: 4) { SignalMark(size: 9); MonoLabel("not granted", size: 10, color: Theme.ink) }
+        case .unknown: MonoLabel("◐ couldn't tell", size: 10)
         }
     }
 }

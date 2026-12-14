@@ -1,4 +1,3 @@
-import Charts
 import StorageHubCore
 import SwiftUI
 
@@ -22,71 +21,94 @@ struct OverviewView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                if model.isScanning {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ProgressView(value: model.scanFraction)
-                        Text(model.scanLabel).font(.callout).foregroundStyle(.secondary)
+        SheetPage(parts: ["overview", "disk"]) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        GridCell(label: "free space", caption: model.diskSpace.map { "of \(ByteFormat.string($0.totalBytes))" }, mark: true, padding: 20) {
+                            if let space = model.diskSpace {
+                                DisplayFigure(value: ByteFormat.string(space.availableBytes), size: 60)
+                                CapacityRail(usedFraction: space.usedFraction, height: 12)
+                            } else {
+                                Aside(text: model.diskError ?? "reading disk space")
+                            }
+                        }
+                        VStack(spacing: 0) {
+                            GridCell(label: "reclaimable") {
+                                Text(model.lastScanDate == nil ? "—" : ByteFormat.string(model.totalReclaimableBytes)).font(Theme.title(24))
+                                Text("safe now: \(ByteFormat.string(model.safeReclaimableBytes))").font(Theme.mono(11)).foregroundStyle(Theme.graphite)
+                            }
+                            GridCell(label: "last scan") {
+                                Text(model.lastScanDate.map { $0.formatted(.relative(presentation: .named)) } ?? "never").font(Theme.body(14, weight: .semibold))
+                                scanButton
+                            }
+                        }
+                        .frame(width: 260)
+                    }
+                    if model.isScanning {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressLine(fraction: model.scanFraction)
+                            MonoLabel(model.scanLabel, size: 9)
+                        }
+                        .padding(14)
+                        .overlay(Rectangle().strokeBorder(Theme.rule, lineWidth: Theme.hairline))
+                    }
+                    if model.lastScanDate == nil && !model.isScanning {
+                        SheetEmptyState(title: "No scan yet", detail: "scan to see what can be reclaimed; nothing is deleted until you review and confirm")
+                            .padding(.top, 18)
+                    } else if totals.isEmpty && !model.isScanning {
+                        SheetEmptyState(title: "Nothing to clean", detail: "no caches or stale project folders worth cleaning were found")
+                            .padding(.top, 18)
+                    } else {
+                        categories
                     }
                 }
-                if model.lastScanDate == nil && !model.isScanning {
-                    ContentUnavailableView(
-                        "No scan yet", systemImage: "internaldrive",
-                        description: Text("Scan to see what can be reclaimed. Nothing is deleted until you review and confirm."))
-                } else if totals.isEmpty && !model.isScanning {
-                    ContentUnavailableView(
-                        "Nothing to reclaim", systemImage: "checkmark.circle",
-                        description: Text("No caches or stale project folders worth cleaning were found."))
-                } else {
-                    chart
-                }
+                .padding(18)
             }
-            .padding(24)
         }
-        .navigationTitle("Overview")
     }
 
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                if let space = model.diskSpace {
-                    Text("\(ByteFormat.string(space.availableBytes)) free")
-                        .font(.largeTitle.bold())
-                    StorageBar(usedFraction: space.usedFraction).frame(width: 280)
-                }
-                if model.lastScanDate != nil {
-                    Text("Reclaimable: \(ByteFormat.string(model.totalReclaimableBytes))")
-                        .foregroundStyle(.secondary)
-                }
-                if let date = model.lastScanDate {
-                    Text("Last scanned \(date.formatted(.relative(presentation: .named)))")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
+    private var scanButton: some View {
+        Group {
             if model.isScanning {
-                Button("Cancel") { model.cancelScan() }
+                Button("Cancel scan") { model.cancelScan() }.buttonStyle(.sheet(.secondary))
             } else {
                 Button(model.lastScanDate == nil ? "Scan" : "Rescan") { model.startScan() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sheet(.primary))
+                    .keyboardShortcut("r", modifiers: .command)
             }
         }
     }
 
-    private var chart: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Reclaimable by category").font(.headline)
-            Chart(totals) { item in
-                BarMark(x: .value("Size", item.bytes), y: .value("TargetCategory", item.category.displayName))
-                    .annotation(position: .trailing) {
-                        Text(ByteFormat.string(item.bytes)).font(.caption).foregroundStyle(.secondary)
+    private var categories: some View {
+        let maxBytes = max(1, totals.map(\.bytes).max() ?? 1)
+        return GridCell(label: "reclaimable by category", caption: "click a row to review") {
+            VStack(spacing: 0) {
+                ForEach(totals) { item in
+                    Button {
+                        model.mainSection = item.category == .projectArtifacts ? .artifacts : .clean
+                    } label: {
+                        HStack(spacing: 14) {
+                            Text(item.category.displayName).font(Theme.body(13)).frame(width: 170, alignment: .leading)
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Rule(color: Theme.faint).frame(maxHeight: .infinity, alignment: .center)
+                                    Rectangle().fill(Theme.ink)
+                                        .frame(width: max(2, proxy.size.width * CGFloat(item.bytes) / CGFloat(maxBytes)), height: 6)
+                                }
+                            }
+                            .frame(height: 10)
+                            Text(ByteFormat.string(item.bytes)).font(Theme.mono(12)).frame(width: 80, alignment: .trailing)
+                        }
+                        .padding(.vertical, 9)
+                        .overlay(alignment: .bottom) { Rule(color: Theme.faint) }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(item.category.displayName), \(ByteFormat.string(item.bytes))")
+                }
             }
-            .chartXAxis(.hidden)
-            .frame(height: CGFloat(max(totals.count, 1)) * 44 + 20)
-            .accessibilityLabel("Reclaimable space by category")
         }
+        .padding(.top, 18)
     }
 }

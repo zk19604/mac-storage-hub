@@ -51,17 +51,93 @@ public protocol CodeSignatureEvaluator: Sendable {
 public actor CachedSignatureEvaluator: CodeSignatureEvaluator {
     public static let maxEntries = 2000
 
+    private let backend: SignatureBackend
+    private let timeout: TimeInterval
+    private let maxFileBytes: Int64
+    private let stamp: @Sendable (String) -> FileStamp?
+    private var cache: [String: (FileStamp, SignatureInfo)] = [:]
+    private var order: [String] = []
+
     public init(backend: SignatureBackend, timeout: TimeInterval = 5, maxFileBytes: Int64 = 1 << 30,
-                stamp: @escaping @Sendable (String) -> FileStamp? = CachedSignatureEvaluator.lstatStamp) {}
+                stamp: @escaping @Sendable (String) -> FileStamp? = CachedSignatureEvaluator.lstatStamp) {
+        self.backend = backend
+        self.timeout = timeout.isFinite ? min(60, max(0.05, timeout)) : 5
+        self.maxFileBytes = maxFileBytes
+        self.stamp = stamp
+    }
 
-    public func evaluate(path: String) async -> SignatureInfo { .unknown }
-    public var cacheCount: Int { 0 }
+    public var cacheCount: Int { cache.count }
 
-    public static func lstatStamp(_ path: String) -> FileStamp? { nil }
+    public func evaluate(path: String) async -> SignatureInfo {
+        guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count < 4096,
+              let current = stamp(path), current.size <= maxFileBytes else { return .unknown }
+        if let (cached, info) = cache[path], cached == current { return info }
+        let info = await Self.withTimeout(timeout) { [backend] in backend.evaluate(path: path) } ?? .unknown
+        // Re-stat after evaluation: if the file changed meanwhile, don't cache a result for the wrong file.
+        guard stamp(path) == current else { return .unknown }
+        if info.kind != .unknown { store(path, current, info) }
+        return info
+    }
+
+    private func store(_ path: String, _ stamp: FileStamp, _ info: SignatureInfo) {
+        if cache[path] == nil { order.append(path) }
+        cache[path] = (stamp, info)
+        while cache.count > Self.maxEntries, !order.isEmpty {
+            cache.removeValue(forKey: order.removeFirst())
+        }
+    }
+
+    /// Runs blocking work on a utility thread; returns nil if it takes longer than `seconds`.
+    /// The work itself cannot be cancelled (Security.framework calls are synchronous) and finishes in the background.
+    static func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @Sendable () -> T) async -> T? {
+        let box = OnceBox<T?>()
+        return await withCheckedContinuation { continuation in
+            box.set(continuation)
+            DispatchQueue.global(qos: .utility).async { box.resume(work()) }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) { box.resume(nil) }
+        }
+    }
+
+    public static let lstatStamp: @Sendable (String) -> FileStamp? = { path in
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return FileStamp(device: UInt64(bitPattern: Int64(info.st_dev)), inode: info.st_ino, size: info.st_size,
+                         mtime: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec))
+    }
+}
+
+/// Resumes a continuation exactly once.
+final class OnceBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+    private var pending: T?
+    private var done = false
+    func set(_ c: CheckedContinuation<T, Never>) {
+        lock.withLock {
+            if done, let value = pending { c.resume(returning: value) } else { continuation = c }
+        }
+    }
+    func resume(_ value: T) {
+        lock.withLock {
+            guard !done else { return }
+            done = true
+            if let c = continuation { c.resume(returning: value); continuation = nil } else { pending = value }
+        }
+    }
 }
 
 /// Optional Gatekeeper opinion via `spctl --assess`. Paths are passed after `--`.
 public enum GatekeeperAssessment {
-    public static func command(for path: String) -> CommandSpec { CommandSpec("spctl") }
-    public static func accepted(_ result: CommandResult) -> Bool? { nil }
+    public static func command(for path: String) -> CommandSpec {
+        CommandSpec("/usr/sbin/spctl", ["--assess", "--type", "execute", "--", path], timeout: 20)
+    }
+
+    /// true accepted, false rejected, nil unknown (not installed, timed out, crashed).
+    public static func accepted(_ result: CommandResult) -> Bool? {
+        switch result.status {
+        case .exited(0): true
+        case .exited(let code) where code > 0 && code < 128: false
+        default: nil
+        }
+    }
 }
