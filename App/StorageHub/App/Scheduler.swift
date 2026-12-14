@@ -78,7 +78,7 @@ final class Scheduler {
         guard now - lastHandled > 2 else { return }
         lastHandled = now
         guard let model else { return }
-        await model.recordHistory()
+        await model.recordHistoryIfDue()
         if event != .launched { await greetIfDue(model) }
         await reportIfDue(model)
     }

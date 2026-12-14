@@ -50,6 +50,17 @@ public struct LocalPrivateDirectory: PrivateDirectoryStorage {
         return fd
     }
 
+    /// Concurrent first creation of one name can fail with a spurious ENOENT even though the directory
+    /// exists (observed under load on APFS). Retry a few times; any other error is returned at once.
+    static func create(_ dir: Int32, _ name: String, _ flags: Int32) -> Int32 {
+        for attempt in 0..<8 {
+            let fd = openat(dir, name, flags, 0o600)
+            if fd >= 0 || errno != ENOENT { return fd }
+            if attempt > 2 { usleep(useconds_t(1000 * attempt)) }
+        }
+        return -1
+    }
+
     public func read(_ name: String, maxBytes: Int) throws -> Data {
         guard PrivateFileName.isValid(name) else { throw PrivateDirectoryError.invalidName }
         let dir = try openDirectory()
@@ -81,7 +92,7 @@ public struct LocalPrivateDirectory: PrivateDirectoryStorage {
         let dir = try openDirectory()
         defer { close(dir) }
         let temporary = ".tmp-" + UUID().uuidString
-        let fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = Self.create(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw PrivateDirectoryError.io(errno) }
         var renamed = false
         defer {
@@ -131,7 +142,7 @@ public struct LocalPrivateDirectory: PrivateDirectoryStorage {
     public func withExclusiveLock<T>(_ body: () throws -> T) throws -> T {
         let dir = try openDirectory()
         defer { close(dir) }
-        let fd = openat(dir, Self.lockName, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = Self.create(dir, Self.lockName, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw PrivateDirectoryError.io(errno) }
         defer { close(fd) }
         while flock(fd, LOCK_EX) != 0 {

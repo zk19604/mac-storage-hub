@@ -5,6 +5,8 @@ public protocol SnapshotStore: Sendable {
     /// Inclusive range, oldest first. Missing days are absent, never invented.
     func snapshots(from start: DayKey, through end: DayKey) async -> [DailySnapshot]
     func save(_ snapshot: DailySnapshot, today: DayKey) async throws
+    /// Read-modify-write of one day under a cross-process lock, so two instances never lose updates.
+    func update(_ day: DayKey, today: DayKey, _ transform: @Sendable (DailySnapshot?) -> DailySnapshot) async throws -> DailySnapshot
     func reset() async throws
 }
 
@@ -62,6 +64,22 @@ public actor FileSnapshotStore: SnapshotStore {
     }
 
     public func save(_ snapshot: DailySnapshot, today: DayKey) async throws {
+        try write(snapshot)
+        prune(today: today, written: snapshot.day)
+    }
+
+    public func update(_ day: DayKey, today: DayKey, _ transform: @Sendable (DailySnapshot?) -> DailySnapshot) async throws -> DailySnapshot {
+        let result = try storage.withExclusiveLock { () throws -> DailySnapshot in
+            var next = transform(load(day)).sanitized()
+            next.day = day
+            try write(next)
+            return next
+        }
+        prune(today: today, written: day)
+        return result
+    }
+
+    private func write(_ snapshot: DailySnapshot) throws {
         let clean = snapshot.sanitized()
         var data = try Self.encoder.encode(clean)
         if data.count > Self.maxFileBytes {
@@ -72,15 +90,19 @@ public actor FileSnapshotStore: SnapshotStore {
             guard data.count <= Self.maxFileBytes else { throw PrivateDirectoryError.tooLarge }
         }
         try storage.write(Self.fileName(for: clean.day), data)
-        prune(today: today)
     }
 
-    /// Only our own `day-*.json` names are ever removed.
-    private func prune(today: DayKey) {
-        let cutoff = today.adding(days: -retention)
+    /// Only our own `day-*.json` names are ever removed. The cutoff is anchored to the newest record
+    /// that existed before this write, not just the wall clock, so one write under a clock set years
+    /// ahead cannot erase real history (ADR 038).
+    private func prune(today: DayKey, written: DayKey) {
         guard let names = try? storage.list() else { return }
-        for name in names {
-            if let day = Self.day(fromFileName: name), day < cutoff { try? storage.remove(name) }
+        let days = names.compactMap(Self.day(fromFileName:))
+        let newestPrior = days.filter { $0 != written }.max()
+        let anchor = newestPrior.map { min(today, $0.adding(days: 1)) } ?? today
+        let cutoff = anchor.adding(days: -retention)
+        for day in days where day < cutoff {
+            try? storage.remove(Self.fileName(for: day))
         }
     }
 
@@ -140,26 +162,32 @@ public actor SnapshotRecorder {
             let elapsed = now.timeIntervalSince(last.at)
             if elapsed >= 0 && elapsed < minimumInterval { return nil }
         }
-        var snapshot = await store.snapshot(for: today) ?? DailySnapshot(day: today, updatedAt: now)
-        merge(inputs, into: &snapshot, today: today)
-        snapshot.updatedAt = now
-        snapshot.schemaVersion = DailySnapshot.currentSchemaVersion
+        // Take the pending count before suspending: a re-entrant call must not merge the same events.
+        let pending = pendingPressure, calendar = calendar
+        pendingPressure = 0
+        let written: DailySnapshot
         do {
-            try await store.save(snapshot, today: today)
+            written = try await store.update(today, today: today) { existing in
+                var snapshot = existing ?? DailySnapshot(day: today, updatedAt: now)
+                Self.merge(inputs, pending: pending, into: &snapshot, today: today, calendar: calendar)
+                snapshot.updatedAt = now
+                snapshot.schemaVersion = DailySnapshot.currentSchemaVersion
+                return snapshot
+            }
         } catch {
+            pendingPressure = min(100_000, pendingPressure + pending)
             return nil
         }
-        pendingPressure = 0
         lastWrite = (today, now)
-        return snapshot.sanitized()
+        return written
     }
 
-    private func merge(_ inputs: SnapshotInputs, into s: inout DailySnapshot, today: DayKey) {
+    private static func merge(_ inputs: SnapshotInputs, pending: Int, into s: inout DailySnapshot, today: DayKey, calendar: Calendar) {
         if let free = Bounded.bytes(inputs.freeBytes) { s.freeBytes = free }
         if let total = Bounded.bytes(inputs.totalBytes) { s.totalBytes = total }
         if !inputs.reclaimableByCategory.isEmpty { s.reclaimableByCategory = inputs.reclaimableByCategory }
         if let safe = Bounded.bytes(inputs.safeReclaimableBytes) { s.safeReclaimableBytes = safe }
-        s.pressureEvents = min(100_000, s.pressureEvents + pendingPressure)
+        s.pressureEvents = min(100_000, s.pressureEvents + pending)
         if let thermal = inputs.thermal { s.thermal = thermal }
         if let security = inputs.security { s.security = security }
 

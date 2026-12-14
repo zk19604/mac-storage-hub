@@ -179,7 +179,7 @@ final class AppModel {
 
     // MARK: - History and greeting
 
-    private func recordHistoryIfDue() async {
+    func recordHistoryIfDue() async {
         // The recorder itself writes at most hourly; this avoids even gathering inputs more often.
         guard Date().timeIntervalSince(lastHistoryRecord) >= 15 * 60 else { return }
         await recordHistory()
