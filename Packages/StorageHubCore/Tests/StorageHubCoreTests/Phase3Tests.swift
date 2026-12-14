@@ -490,9 +490,9 @@ struct SnapshotRecorderTests {
         #expect(await recorder.record(.init(freeBytes: 2)) != nil)
         clock.set(local(2036, 5, 4, 9))         // forward ten
         #expect(await recorder.record(.init(freeBytes: 3)) != nil)
-        // The far-future write pruned the past ones.
-        #expect(mem.files.keys.sorted() == ["day-2036-05-04.json"])
-        clock.set(local(2026, 5, 4, 10))        // back again: the same-day record from before is gone but no crash
+        // One write under a far-future clock must not prune real history (ADR 038).
+        #expect(mem.files.keys.sorted() == ["day-2025-05-04.json", "day-2026-05-04.json", "day-2036-05-04.json"])
+        clock.set(local(2026, 5, 4, 10))        // back again: the earlier same-day record is merged, no crash
         #expect(await recorder.record(.init(freeBytes: 4)) != nil)
     }
 }
