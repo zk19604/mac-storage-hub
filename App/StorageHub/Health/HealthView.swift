@@ -192,7 +192,9 @@ private struct FindingRow: View {
                     case .quit:
                         Button("Quit…") { onQuit(finding) }.buttonStyle(.sheet(.secondary))
                     case .markTrusted:
-                        Button("Mark trusted") { Task { await model.health.trust(finding) } }.buttonStyle(.sheet(.secondary))
+                        Button(finding.kind == .persistence ? "Accept change" : "Mark trusted") { Task { await model.health.trust(finding) } }
+                            .buttonStyle(.sheet(.secondary))
+                            .help(finding.kind == .persistence ? "Adds exactly these contents to your baseline." : "Trusts this exact binary at this path.")
                     }
                 }
                 Spacer()

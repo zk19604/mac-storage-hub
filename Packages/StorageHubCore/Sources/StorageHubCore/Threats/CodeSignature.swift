@@ -36,10 +36,11 @@ public protocol SignatureBackend: Sendable {
     func evaluate(path: String) -> SignatureInfo
 }
 
+/// ctime is included because a user can reset mtime (utimes) but not ctime (P4-03).
 public struct FileStamp: Hashable, Sendable {
-    public var device: UInt64, inode: UInt64, size: Int64, mtime: Int64
-    public init(device: UInt64, inode: UInt64, size: Int64, mtime: Int64) {
-        self.device = device; self.inode = inode; self.size = size; self.mtime = mtime
+    public var device: UInt64, inode: UInt64, size: Int64, mtime: Int64, ctime: Int64
+    public init(device: UInt64, inode: UInt64, size: Int64, mtime: Int64, ctime: Int64 = 0) {
+        self.device = device; self.inode = inode; self.size = size; self.mtime = mtime; self.ctime = ctime
     }
 }
 
@@ -58,6 +59,7 @@ public actor CachedSignatureEvaluator: CodeSignatureEvaluator {
     private let maxFileBytes: Int64
     private let stamp: @Sendable (String) -> FileStamp?
     private var cache: [String: (FileStamp, SignatureInfo)] = [:]
+    private let inFlight = InFlightCounter()
     private var order: [String] = []
 
     public init(backend: SignatureBackend, timeout: TimeInterval = 5, maxFileBytes: Int64 = 1 << 30,
@@ -74,7 +76,13 @@ public actor CachedSignatureEvaluator: CodeSignatureEvaluator {
         guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count < 4096,
               let current = stamp(path), current.size <= maxFileBytes else { return .unknown }
         if let (cached, info) = cache[path], cached == current { return info }
-        let info = await Self.withTimeout(timeout) { [backend] in backend.evaluate(path: path) } ?? .unknown
+        // Timed-out work keeps running (Security.framework can't be cancelled). Cap it so a hanging
+        // file system can't pile up threads (P4-04); over the cap the answer is simply unknown.
+        guard inFlight.tryAcquire(Self.maxInFlight) else { return .unknown }
+        let info = await Self.withTimeout(timeout) { [backend, inFlight] in
+            defer { inFlight.release() }
+            return backend.evaluate(path: path)
+        } ?? .unknown
         // Re-stat after evaluation: if the file changed meanwhile, don't cache a result for the wrong file.
         guard stamp(path) == current else { return .unknown }
         if info.kind != .unknown { store(path, current, info) }
@@ -104,8 +112,16 @@ public actor CachedSignatureEvaluator: CodeSignatureEvaluator {
         var info = stat()
         guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
         return FileStamp(device: UInt64(bitPattern: Int64(info.st_dev)), inode: info.st_ino, size: info.st_size,
-                         mtime: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec))
+                         mtime: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec),
+                         ctime: Int64(info.st_ctimespec.tv_sec) * 1_000_000_000 + Int64(info.st_ctimespec.tv_nsec))
     }
+}
+
+final class InFlightCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func tryAcquire(_ limit: Int) -> Bool { lock.withLock { guard count < limit else { return false }; count += 1; return true } }
+    func release() { lock.withLock { count = max(0, count - 1) } }
 }
 
 /// Resumes a continuation exactly once.

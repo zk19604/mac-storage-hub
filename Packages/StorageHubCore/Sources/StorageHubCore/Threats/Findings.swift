@@ -16,13 +16,14 @@ public enum ThreatSignal: String, Codable, Sendable, CaseIterable {
     case unsigned, unsignedPackage, adHoc, invalidSignature
     case sustainedCPU, highMemory
     case newPersistence, changedPersistence, removedPersistence, persistenceTargetMissing, relativeProgramPath
+    case scriptInterpreter
 
     /// 1 weak, 2 moderate, 3 strong.
     public var weight: Int {
         switch self {
         case .hiddenDirectory, .randomAppSupport, .adHoc, .unsignedPackage, .sustainedCPU, .highMemory, .relativeProgramPath,
              .persistenceTargetMissing, .removedPersistence, .changedPersistence: 1
-        case .tempLocation, .unsigned, .deletedExecutable, .newPersistence: 2
+        case .tempLocation, .unsigned, .deletedExecutable, .newPersistence, .scriptInterpreter: 2
         case .masquerade, .invalidSignature: 3
         }
     }
@@ -45,6 +46,7 @@ public enum ThreatSignal: String, Codable, Sendable, CaseIterable {
         case .removedPersistence: "was removed since your reviewed baseline"
         case .persistenceTargetMissing: "points at a program that does not exist"
         case .relativeProgramPath: "uses a relative or ~ path, which launchd does not expand"
+        case .scriptInterpreter: "runs a shell or script interpreter, so the real program is in its arguments"
         }
     }
 }
@@ -231,10 +233,26 @@ public enum ThreatRules {
     public static let sustainedCPUSeconds: TimeInterval = 300
     static let disclaimer = "This is a heuristic, not an antivirus verdict."
 
+    /// Programs whose real payload is an argument (P4-02).
+    static let interpreters: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "python", "python2", "python3",
+                                            "perl", "ruby", "php", "node", "osascript", "curl", "wget", "env", "tclsh", "lua", "pwsh",
+                                            "swift", "open"]
+
+    static func isInterpreter(_ program: String) -> Bool {
+        let name = (program as NSString).lastPathComponent.lowercased()
+        if interpreters.contains(name) { return true }
+        // python3.12, perl5.34 and similar versioned names.
+        return ["python", "perl", "ruby", "php", "node"].contains { name.hasPrefix($0) && name.dropFirst($0.count).allSatisfy { $0.isNumber || $0 == "." } }
+    }
+
     static func text(_ s: String, _ limit: Int = 300) -> String { Bounded.string(DisplayText.escaped(s), limit) }
 
     static func stableID(_ kind: Finding.Kind, _ subject: String) -> String {
         kind.rawValue + ":" + SHA256.hash(data: Data(subject.utf8)).prefix(10).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func persistenceID(_ kind: PersistenceChange.Kind, _ item: LaunchItem) -> String {
+        stableID(.persistence, kind.rawValue + item.plistPath + item.contentHash)
     }
 
     static func explanation(_ subject: String, _ signals: [ThreatSignal]) -> String {
@@ -264,7 +282,8 @@ public enum ThreatRules {
         if let signature = process.signature, TrustAllowlist.entry(path: process.path, signature: signature, now: Date()) != nil {
             actions.append(.markTrusted)
         }
-        return Finding(id: stableID(.process, process.path), kind: .process, severity: ThreatAssessor.severity(signals),
+        // Identity is part of the ID so dismissing one binary doesn't silence a different one at the same path (P4-05).
+        return Finding(id: stableID(.process, process.path + "\u{0}" + (process.signature?.codeIdentity ?? "")), kind: .process, severity: ThreatAssessor.severity(signals),
                        title: text("\(name): " + ordered.first!.phrase, 300), explanation: explanation(name, ordered),
                        evidence: evidence, actions: actions, subjectPath: process.path, programPath: process.path,
                        signals: ordered, signature: process.signature, pid: process.pid)
@@ -273,7 +292,9 @@ public enum ThreatRules {
     public static func assess(change: PersistenceChange, programSignature: SignatureInfo?, programExists: Bool,
                               home: String, allowlist: TrustAllowlist) -> Finding? {
         let item = change.item
-        if let program = item.program, item.programIsAbsolute, allowlist.trusts(path: program, signature: programSignature) { return nil }
+        // Trusting a program never hides a launch item that runs it: a new agent running a trusted
+        // interpreter or helper is exactly how living-off-the-land persistence looks (P4-01).
+        let programTrusted = item.program.map { item.programIsAbsolute && allowlist.trusts(path: $0, signature: programSignature) } ?? false
         var signals: Set<ThreatSignal>
         switch change.kind {
         case .added: signals = [.newPersistence]
@@ -283,9 +304,12 @@ public enum ThreatRules {
         if change.kind != .removed {
             if let program = item.program {
                 if item.programIsAbsolute {
-                    signals.formUnion(PathClassifier.signals(path: program, home: home))
+                    if !programTrusted {
+                        signals.formUnion(PathClassifier.signals(path: program, home: home))
+                        if let signature = programSignature { signals.formUnion(ThreatAssessor.signals(for: signature, path: program)) }
+                    }
                     if !programExists { signals.insert(.persistenceTargetMissing) }
-                    if let signature = programSignature { signals.formUnion(ThreatAssessor.signals(for: signature, path: program)) }
+                    if ThreatRules.isInterpreter(program) { signals.insert(.scriptInterpreter) }
                 } else {
                     signals.insert(.relativeProgramPath)
                 }
@@ -299,13 +323,10 @@ public enum ThreatRules {
         if let program = item.program { evidence.append("Program: " + text(program, 600)) }
         if let signature = programSignature { evidence.append("Signature: " + signature.kind.label) }
         if let error = item.parseError { evidence.append("Note: " + text(error, 200)) }
-        var actions: [FindingAction] = change.kind == .removed ? [] : [.openPlist, .revealInFinder]
-        if change.kind != .removed, let program = item.program, item.programIsAbsolute, let signature = programSignature,
-           TrustAllowlist.entry(path: program, signature: signature, now: Date()) != nil {
-            actions.append(.markTrusted)
-        }
+        // "Mark trusted" on a launch item accepts it into the baseline (exact contents only).
+        let actions: [FindingAction] = change.kind == .removed ? [.markTrusted] : [.openPlist, .revealInFinder, .markTrusted]
         let verb = change.kind == .added ? "New launch item" : change.kind == .modified ? "Changed launch item" : "Removed launch item"
-        return Finding(id: stableID(.persistence, change.kind.rawValue + item.plistPath + item.contentHash), kind: .persistence,
+        return Finding(id: persistenceID(change.kind, item), kind: .persistence,
                        severity: ThreatAssessor.severity(signals), title: text("\(verb): \(label)", 300),
                        explanation: explanation("This launch item", ordered), evidence: evidence, actions: actions,
                        subjectPath: item.plistPath, programPath: item.program, signals: ordered, signature: programSignature, pid: nil)

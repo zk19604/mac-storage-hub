@@ -109,6 +109,7 @@ public actor SecurityMonitor {
     }
 
     public func trust(_ finding: Finding) async throws {
+        if finding.kind == .persistence { return try await acceptIntoBaseline(finding) }
         guard let path = finding.programPath, path.hasPrefix("/"), let signature = finding.signature,
               let entry = TrustAllowlist.entry(path: path, signature: signature, now: clock.now) else { return }
         var list = await allowlist()
@@ -116,6 +117,26 @@ public actor SecurityMonitor {
         list.entries.append(entry)
         list.entries = Array(list.entries.suffix(TrustAllowlist.maxEntries))
         try await store.saveAllowlist(list)
+    }
+
+    /// Accepts one launch item into the baseline, but only if its current contents are the ones the
+    /// finding was built from (the ID covers the content hash). Swapped since then: nothing changes (P4-06).
+    private func acceptIntoBaseline(_ finding: Finding) async throws {
+        guard case .loaded(var baseline) = await store.baseline() else { return }
+        let current = scanner.scan().items.first { $0.plistPath == finding.subjectPath }
+        if let current {
+            let kind: PersistenceChange.Kind = baseline.items[current.plistPath] == nil ? .added : .modified
+            guard ThreatRules.persistenceID(kind, current) == finding.id else { return }
+            baseline.items[current.plistPath] = BaselineEntry(contentHash: current.contentHash, program: current.program, label: current.label)
+        } else {
+            // A removed item: accepting the removal drops it from the baseline.
+            guard let entry = baseline.items[finding.subjectPath],
+                  ThreatRules.persistenceID(.removed, LaunchItem(plistPath: finding.subjectPath, scope: .userAgents, label: entry.label,
+                                                                  program: entry.program, contentHash: entry.contentHash)) == finding.id
+            else { return }
+            baseline.items.removeValue(forKey: finding.subjectPath)
+        }
+        try await store.saveBaseline(baseline)
     }
 
     public func reset() async throws { try await store.reset() }
