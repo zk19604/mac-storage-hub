@@ -114,7 +114,8 @@ public enum QuitAdvisor {
         }
         return QuitSuggestion(
             groupID: group.id, displayName: group.displayName, bundleID: group.bundleID, score: score,
-            reason: "\(group.displayName): " + parts.joined(separator: ", "),
+            // Names come from other apps: escape control/bidi characters and bound the length here, not only in the UI.
+            reason: Bounded.string(DisplayText.escaped(group.displayName), 120) + ": " + parts.joined(separator: ", "),
             reclaimableBytes: footprint, isRunaway: isRunaway)
     }
 
