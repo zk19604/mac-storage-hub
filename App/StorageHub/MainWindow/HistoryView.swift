@@ -15,11 +15,11 @@ struct HistoryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
             Divider()
-            if model.history.isEmpty {
+            if model.cleanHistory.isEmpty {
                 ContentUnavailableView("No cleanups yet", systemImage: "clock",
                                        description: Text("Every cleanup is logged here, including failures."))
             } else {
-                List(model.history) { entry in
+                List(model.cleanHistory) { entry in
                     HStack(alignment: .top) {
                         Image(systemName: entry.success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(entry.success ? Color.green : Color.orange)

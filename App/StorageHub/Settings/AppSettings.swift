@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import StorageHubCore
@@ -21,6 +22,12 @@ final class AppSettings {
         static let suggestMinMB = "quitSuggestMinMemoryMB"
         static let suggestMinIdleHours = "quitSuggestMinIdleHours"
         static let neverSuggest = "quitNeverSuggest"
+        static let greeting = "greetingSettings"
+        static let greetingStyle = "greetingStyle"
+        static let greetingState = "greetingState"
+        static let report = "reportSettings"
+        static let reportState = "reportState"
+        static let appearance = "appearance"
     }
 
     static let staleOptions = [14, 30, 60, 90]
@@ -49,6 +56,28 @@ final class AppSettings {
     /// Bundle ids (or group ids for apps without one) never suggested for quitting.
     var neverSuggest: [String] { didSet { defaults.set(neverSuggest, forKey: Key.neverSuggest) } }
 
+    var greeting: GreetingSettings { didSet { store(greeting, Key.greeting) } }
+    var greetingStyle: GreetingStyle { didSet { defaults.set(greetingStyle.rawValue, forKey: Key.greetingStyle) } }
+    var report: ReportSettings { didSet { store(report, Key.report) } }
+    var appearance: AppearanceMode {
+        didSet {
+            defaults.set(appearance.rawValue, forKey: Key.appearance)
+            NSApp?.appearance = appearance.nsAppearance
+        }
+    }
+    /// Scheduler bookkeeping. Not user-facing, but kept here so "Reset history" can clear it.
+    var greetingState: GreetingState { didSet { store(greetingState, Key.greetingState) } }
+    var reportState: ReportState { didSet { store(reportState, Key.reportState) } }
+
+    private func store<T: Encodable>(_ value: T, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+
+    private static func load<T: Decodable>(_ type: T.Type, _ key: String, _ defaults: UserDefaults) -> T? {
+        guard let data = defaults.data(forKey: key), data.count < 4096 else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
     init(defaults: UserDefaults = .standard, fs: FileSystem = LocalFileSystem()) {
         self.defaults = defaults
         if let saved = defaults.array(forKey: Key.roots) as? [String] {
@@ -74,6 +103,12 @@ final class AppSettings {
         let idle = defaults.integer(forKey: Key.suggestMinIdleHours)
         suggestMinIdleHours = Self.suggestIdleOptions.contains(idle) ? idle : 2
         neverSuggest = defaults.stringArray(forKey: Key.neverSuggest) ?? []
+        greeting = Self.load(GreetingSettings.self, Key.greeting, defaults) ?? GreetingSettings()
+        greetingStyle = defaults.string(forKey: Key.greetingStyle).flatMap(GreetingStyle.init) ?? .panel
+        report = Self.load(ReportSettings.self, Key.report, defaults) ?? ReportSettings()
+        appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceMode.init) ?? .system
+        greetingState = Self.load(GreetingState.self, Key.greetingState, defaults) ?? GreetingState()
+        reportState = Self.load(ReportState.self, Key.reportState, defaults) ?? ReportState()
     }
 
     var samplingPolicy: SamplingPolicy {
@@ -109,4 +144,10 @@ enum MenuBarTitleMode: String, CaseIterable, Identifiable {
         case .iconOnly: "Icon only"
         }
     }
+}
+
+enum GreetingStyle: String, CaseIterable, Identifiable {
+    case panel, notification
+    var id: String { rawValue }
+    var label: String { self == .panel ? "Panel near the menu bar" : "Notification" }
 }

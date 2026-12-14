@@ -13,6 +13,14 @@ struct MenuBarLabel: View {
                 Label(model.menuBarTitle, systemImage: "internaldrive")
             }
         }
+        .task {
+            // The label is always alive, so it lends openWindow to notifications and panels.
+            model.openWindow = { [openWindow] id in
+                openWindow(id: id)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            NSApp.appearance = model.settings.appearance.nsAppearance
+        }
         #if DEBUG
         // Used by scripts/measure-cpu.sh to measure the "window open" budget without clicking.
         .task {

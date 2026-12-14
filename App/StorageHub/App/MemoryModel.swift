@@ -23,7 +23,11 @@ final class MemoryModel {
     private(set) var snapshot: ProcessSnapshot?
     private(set) var stats: MemoryStats = .empty
     private(set) var suggestions: [QuitSuggestion] = []
-    private(set) var pressure: MemoryPressure = .normal
+    private(set) var pressure: MemoryPressure = .normal {
+        didSet { if pressure > oldValue && pressure != .normal { pendingPressureEvents = min(10_000, pendingPressureEvents + 1) } }
+    }
+    /// Rises to warning/critical since the history recorder last asked.
+    @ObservationIgnored private var pendingPressureEvents = 0
     private(set) var mode: SamplingMode = .background
     private(set) var quitStates: [String: QuitState] = [:]
 
@@ -122,6 +126,16 @@ final class MemoryModel {
         let observers = (uiVisible ? 1 : 0) + (settings.monitorInBackground ? 1 : 0)
         let loop = self.loop
         Task { await loop?.configure(observers: observers, mode: newMode, policy: policy, revision: revision) }
+    }
+
+    func takePressureEvents() -> Int {
+        defer { pendingPressureEvents = 0 }
+        return pendingPressureEvents
+    }
+
+    /// Fresh rolling-window aggregate for the history recorder (hourly at most).
+    func currentStats() async -> MemoryStats {
+        await monitor.stats()
     }
 
     func refreshNow() {

@@ -51,11 +51,16 @@ final class AppModel {
     private(set) var isCleaning = false
 
     // History
-    private(set) var history: [CleanLogEntry] = []
+    private(set) var cleanHistory: [CleanLogEntry] = []
     private(set) var totalReclaimed: Int64 = 0
 
     let settings: AppSettings
     let memory: MemoryModel
+    let history: HistoryModel
+    @ObservationIgnored let scheduler = Scheduler()
+    /// Set by an always-present view so non-view code (notifications, panels) can open windows.
+    @ObservationIgnored var openWindow: ((String) -> Void)?
+    @ObservationIgnored private var lastHistoryRecord = Date.distantPast
 
     /// Sidebar selection, here so the popover can open a specific section.
     var mainSection: MainSection? = .overview
@@ -79,6 +84,7 @@ final class AppModel {
         let settings = AppSettings()
         self.settings = settings
         memory = MemoryModel(settings: settings, paths: AppPaths.standard())
+        history = HistoryModel(paths: AppPaths.standard())
         let runner = LocalProcessRunner()
         let scanner = StorageScanner(fs: fs, runner: runner)
         let box = targetBox
@@ -99,6 +105,7 @@ final class AppModel {
         refreshDisk()
         startPolling()
         Task { await loadCachedState() }
+        scheduler.start(model: self)
     }
 
     // MARK: - Derived
@@ -165,8 +172,48 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 self?.refreshDisk()
+                await self?.recordHistoryIfDue()
             }
         }
+    }
+
+    // MARK: - History and greeting
+
+    private func recordHistoryIfDue() async {
+        // The recorder itself writes at most hourly; this avoids even gathering inputs more often.
+        guard Date().timeIntervalSince(lastHistoryRecord) >= 15 * 60 else { return }
+        await recordHistory()
+    }
+
+    func recordHistory(force: Bool = false) async {
+        lastHistoryRecord = Date()
+        var categories: [String: Int64] = [:]
+        for target in targets where isSelectable(target) {
+            categories[target.category.rawValue, default: 0] += scans[target.id]?.bytes ?? 0
+        }
+        let artifactBytes = artifacts.reduce(Int64(0)) { $0 + $1.bytes }
+        if artifactBytes > 0 { categories[TargetCategory.projectArtifacts.rawValue] = artifactBytes }
+        let stats = await memory.currentStats()
+        let inputs = SnapshotInputs(
+            freeBytes: diskSpace?.availableBytes, totalBytes: diskSpace?.totalBytes,
+            reclaimableByCategory: lastScanDate == nil ? [:] : categories,
+            safeReclaimableBytes: lastScanDate == nil ? nil : safeReclaimableBytes,
+            memory: stats.avgUsedBytes > 0 ? stats : nil, newPressureEvents: memory.takePressureEvents(),
+            cleanEntries: Array(cleanHistory.prefix(5000)),
+            thermal: nil, security: nil)
+        await self.history.record(inputs, force: force)
+    }
+
+    /// Built from cached numbers only: no scan at unlock.
+    func greetingContent() async -> GreetingContent {
+        refreshDisk()
+        let yesterday = await history.snapshot(for: history.today.adding(days: -1))
+        let top = memory.snapshot?.appGroups.first
+        return GreetingComposer.compose(GreetingInputs(
+            now: Date(), freeBytes: diskSpace?.availableBytes, yesterdayFreeBytes: yesterday?.freeBytes,
+            topAppName: top?.displayName, topAppBytes: top?.footprintBytes,
+            safeReclaimableBytes: lastScanDate == nil ? nil : safeReclaimableBytes,
+            thermalLevel: nil), calendar: history.calendar)
     }
 
     // MARK: - Startup
@@ -351,7 +398,7 @@ final class AppModel {
     // MARK: - History
 
     func reloadHistory() async {
-        history = await log.read()
+        cleanHistory = await log.read()
         totalReclaimed = await log.totalReclaimed()
     }
 

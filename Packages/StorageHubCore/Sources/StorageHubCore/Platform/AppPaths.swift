@@ -15,4 +15,8 @@ public struct AppPaths: Sendable {
     public var scanCache: URL { supportDirectory.appendingPathComponent("scan-cache.json") }
     public var cleanLog: URL { supportDirectory.appendingPathComponent("clean-log.jsonl") }
     public var actionLog: URL { supportDirectory.appendingPathComponent("action-log.jsonl") }
+    /// One JSON file per day (ADR 038).
+    public var history: URL { supportDirectory.appendingPathComponent("history") }
+    /// Persistence baseline and trusted allowlist (Phase 4).
+    public var security: URL { supportDirectory.appendingPathComponent("security") }
 }
