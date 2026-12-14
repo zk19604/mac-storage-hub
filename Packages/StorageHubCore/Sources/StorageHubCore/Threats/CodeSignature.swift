@@ -50,6 +50,8 @@ public protocol CodeSignatureEvaluator: Sendable {
 /// Caches by path + (device, inode, size, mtime); enforces a timeout and a size limit; never blocks the caller beyond the timeout.
 public actor CachedSignatureEvaluator: CodeSignatureEvaluator {
     public static let maxEntries = 2000
+    /// Most backend calls allowed to run at once, including ones that already timed out.
+    public static let maxInFlight = 4
 
     private let backend: SignatureBackend
     private let timeout: TimeInterval
