@@ -32,6 +32,8 @@ public struct SamplingPolicy: Sendable, Equatable {
     public var saveBatteryWhenUnplugged = true
     /// When off, sampling only happens while the UI is visible.
     public var monitorInBackground = true
+    /// Battery saver override (Phase 6).
+    public var batterySaver: BatterySaverSetting = .auto
 
     public init() {}
 

@@ -612,7 +612,7 @@ struct ReportComposerTests {
     }
 }
 
-struct SeededRandom {
+struct SeededRandom: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed &* 0x9E3779B97F4A7C15 | 1 }
     mutating func next() -> UInt64 {
