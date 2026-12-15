@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StorageHub · disk, memory and health for your Mac</title>
+  <meta name="description" content="A native macOS menu bar app for safe disk cleanup, per-app memory insight, thermal state and heuristic security checks. Preview first, Trash by default, everything logged. No telemetry.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#EFEFEC" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171718" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="StorageHub">
+  <meta property="og:description" content="Safe disk cleanup, memory insight and health checks in your Mac's menu bar.">
+  <meta property="og:image" content="assets/icon.png">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    // Apply a saved appearance before first paint, so there is no flash.
+    try { const t = localStorage.getItem("sh-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+
+<!-- ================= Header band ================= -->
+<header class="band">
+  <div class="wrap">
+    <a class="wordmark" href="#top" aria-label="StorageHub, top of page">storagehub</a>
+    <span class="rule short" aria-hidden="true"></span>
+    <nav aria-label="Sections">
+      <a class="label ink lg" href="#tour">Tour</a><span class="label lg sep" aria-hidden="true">/</span>
+      <a class="label ink lg" href="#safety">Safety</a><span class="label lg sep hide-sm" aria-hidden="true">/</span>
+      <a class="label ink lg hide-sm" href="#targets">Targets</a><span class="label lg sep hide-sm" aria-hidden="true">/</span>
+      <a class="label ink lg hide-sm" href="#light">Cost</a><span class="label lg sep" aria-hidden="true">/</span>
+      <a class="label ink lg" href="#install">Install</a>
+    </nav>
+    <span class="rule" aria-hidden="true"></span>
+    <a class="gh-link label ink lg" href="https://github.com/zk19604/mac-storage-hub" aria-label="StorageHub on GitHub">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      <span class="gh-text">GitHub</span>
+    </a>
+    <div class="theme-switch" role="group" aria-label="Appearance">
+      <button type="button" data-theme-choice="system" aria-pressed="true">Auto</button>
+      <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ================= Hero ================= -->
+<section class="hero">
+  <div class="wrap">
+    <div class="grid hero-grid">
+      <div class="cell hero-copy">
+        <div class="label" style="display:flex;gap:6px;align-items:center;margin:0">
+          <span class="mark" aria-hidden="true">*</span> macOS menu bar app <span aria-hidden="true">·</span> v0.1.0
+        </div>
+        <h1 class="display">Know what's on your <span class="nowrap">disk.<span class="mark" aria-hidden="true">*</span></span></h1>
+        <p class="sub">StorageHub finds the caches, build folders and leftovers that fill a developer's Mac, shows you every path and size, and moves only what you confirm to the Trash. It also watches memory, heat and startup items, quietly.</p>
+        <p class="aside">preview first, trash by default, everything logged</p>
+        <div class="actions">
+          <a class="btn solid" href="https://github.com/zk19604/mac-storage-hub/releases/latest">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M6 1v7M2.8 5 6 8.2 9.2 5M1.5 10.5h9"/></svg>
+            Download the DMG
+          </a>
+          <a class="btn secondary" href="https://github.com/zk19604/mac-storage-hub">Source on GitHub</a>
+        </div>
+        <div class="specs label">
+          <span>macOS 14+</span><span>Apple silicon + Intel</span><span>Free</span><span>No telemetry</span>
+        </div>
+      </div>
+
+      <div class="cell hero-stage" aria-label="Interactive preview of the StorageHub menu bar popover">
+        <div class="menubar" aria-hidden="true">
+          <span class="item">
+            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1"><path d="M1 5.5h12l-1.4-3.2a1 1 0 0 0-.9-.6H3.3a1 1 0 0 0-.9.6L1 5.5Zm0 0v5.3a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V5.5"/><path d="M3.5 9h3"/></svg>
+            <time id="menubar-clock">Wed 9:41</time>
+          </span>
+          <span class="item active mono">
+            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1"><rect x="1.5" y="3" width="11" height="8" rx="1.2"/><path d="M3.5 6h5M3.5 8.2h3"/></svg>
+            212 GB
+          </span>
+        </div>
+        <div class="stage-body">
+          <div class="popover" id="popover">
+            <div class="pop-head">
+              <span class="wordmark">storagehub</span>
+              <span class="rule" aria-hidden="true"></span>
+              <div class="tabs" role="tablist" aria-label="Popover tabs">
+                <button role="tab" id="tab-storage" aria-controls="pane-storage" aria-selected="true">storage</button>
+                <span class="slash" aria-hidden="true">/</span>
+                <button role="tab" id="tab-apps" aria-controls="pane-apps" aria-selected="false" tabindex="-1">apps</button>
+                <span class="slash" aria-hidden="true">/</span>
+                <button role="tab" id="tab-health" aria-controls="pane-health" aria-selected="false" tabindex="-1">health</button>
+              </div>
+            </div>
+
+            <div class="pop-body" role="tabpanel" id="pane-storage" aria-labelledby="tab-storage">
+              <div style="display:flex;justify-content:space-between"><span class="label sm">free space</span><span class="label sm">of 994.7 GB</span></div>
+              <div class="display" style="font-size:38px">212 GB</div>
+              <div class="capacity" role="img" aria-label="Disk usage: 79 percent used"><span class="used" style="width:78.7%"></span></div>
+              <hr class="rule faint" style="flex:none;margin:4px 0">
+              <div class="row"><span class="label sm">safe to clean</span><span class="v">18.4 GB</span></div>
+              <div><a class="btn" href="#safety" style="padding:7px 14px">Quick clean (safe items)</a></div>
+              <p class="aside" style="font-size:12px">opens a preview first</p>
+            </div>
+
+            <div class="pop-body" role="tabpanel" id="pane-apps" aria-labelledby="tab-apps" hidden>
+              <div style="display:flex;justify-content:space-between;align-items:baseline">
+                <span class="label sm">memory</span><span class="label sm ink">◐ warning</span>
+              </div>
+              <div class="membar" role="img" aria-label="Memory: 11.2 GB used of 16 GB">
+                <span style="width:46%;background:var(--ink)"></span>
+                <span style="width:12%;background:var(--graphite)"></span>
+                <span style="width:12%;background:var(--rule)"></span>
+                <span style="width:30%;background:transparent"></span>
+              </div>
+              <div class="mono" style="font-size:12px">11.2 GB used of 16 GB</div>
+              <div>
+                <div class="app-row"><span class="ico" aria-hidden="true"></span><span>Slack</span><span class="mono" style="font-size:12px">1.8 GB</span><span class="btn sm secondary">Quit</span></div>
+                <div class="app-row"><span class="ico" aria-hidden="true"></span><span>Docker Desktop</span><span class="mono" style="font-size:12px">1.4 GB</span><span class="btn sm secondary">Quit</span></div>
+                <div class="app-row"><span class="ico" aria-hidden="true"></span><span>Figma</span><span class="mono" style="font-size:12px">920 MB</span><span class="btn sm secondary">Quit</span></div>
+              </div>
+              <a href="#tour" style="font-size:12px">3 apps could be quit to free ~4.1 GB</a>
+            </div>
+
+            <div class="pop-body" role="tabpanel" id="pane-health" aria-labelledby="tab-health" hidden>
+              <div class="row"><span class="label sm">thermal</span><span class="v">nominal</span></div>
+              <div class="row"><span class="label sm">cpu</span><span class="v">48 °C</span></div>
+              <div class="row"><span class="label sm">findings</span><span class="v">1 · highest low</span></div>
+              <p class="aside" style="font-size:12px">startup items reviewed 2 days ago</p>
+              <div><span class="btn sm secondary">Open Health</span></div>
+              <span class="label sm" style="margin-top:auto">heuristics, not antivirus</span>
+            </div>
+
+            <div class="pop-foot">
+              <span class="btn sm secondary">Open</span>
+              <span class="btn sm quiet">Settings</span>
+              <span class="spacer"></span>
+              <span class="btn sm quiet">Quit</span>
+            </div>
+          </div>
+          <span class="label sm">try the tabs <span aria-hidden="true">↑</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid ledger" aria-label="At a glance">
+      <div class="cell"><div class="label">cleanup targets</div><div class="display num">35+</div><span class="aside" style="font-size:12px">dev caches, xcode, docker, python, system</span></div>
+      <div class="cell"><div class="label">idle cpu</div><div class="display num">0.67%</div><span class="aside" style="font-size:12px">of one core, measured over 30 min</span></div>
+      <div class="cell"><div class="label">footprint</div><div class="display num">24 MB</div><span class="aside" style="font-size:12px">resident, popover closed</span></div>
+      <div class="cell"><div class="label">network calls</div><div class="display num">0</div><span class="aside" style="font-size:12px">one opt-in update check, off by default</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Tour: main window ================= -->
+<section id="tour">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="idx">01</span><h2 class="label ink lg">The main window</h2><span class="rule"></span><span class="label lg">six pages / one sheet</span>
+    </div>
+    <p class="section-lede">Open the full window from the menu bar for the detail. Every page reads like a printed spec sheet: numbers in mono, structure drawn with hairlines, no colour standing in for meaning. Click through the index.</p>
+
+    <div class="window">
+      <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span class="label sm">storagehub</span></div>
+      <div class="win-body">
+        <div class="rail" role="tablist" aria-label="Main window sections" aria-orientation="vertical">
+          <div class="rail-head">
+            <span class="wordmark">storagehub</span>
+            <span class="label sm"><span class="mark" aria-hidden="true">*</span> disk + memory + health</span>
+          </div>
+          <button role="tab" aria-selected="true"  aria-controls="pg-overview" id="rt-overview"><span class="n">01</span><span><span class="t">Overview</span><span class="c">disk / reclaimable</span></span></button>
+          <button role="tab" aria-selected="false" aria-controls="pg-clean"    id="rt-clean" tabindex="-1"><span class="n">02</span><span><span class="t">Clean</span><span class="c">caches / tools</span></span></button>
+          <button role="tab" aria-selected="false" aria-controls="pg-projects" id="rt-projects" tabindex="-1"><span class="n">03</span><span><span class="t">Projects</span><span class="c">found / builds</span></span></button>
+          <button role="tab" aria-selected="false" aria-controls="pg-apps"     id="rt-apps" tabindex="-1"><span class="n">04</span><span><span class="t">Apps &amp; Memory</span><span class="c">memory / quit</span></span></button>
+          <button role="tab" aria-selected="false" aria-controls="pg-health"   id="rt-health" tabindex="-1"><span class="n">05</span><span><span class="t">Health</span><span class="c">thermal / security</span></span></button>
+          <button role="tab" aria-selected="false" aria-controls="pg-history"  id="rt-history" tabindex="-1"><span class="n">06</span><span><span class="t">History</span><span class="c">clean log</span></span></button>
+          <div class="rail-foot" aria-hidden="true">
+            <div><span class="label ink">weekly report</span><span>↗</span></div>
+            <div><span class="label ink">settings</span><span>⚙︎</span></div>
+          </div>
+        </div>
+
+        <!-- 01 Overview -->
+        <div class="page" role="tabpanel" id="pg-overview" aria-labelledby="rt-overview">
+          <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">overview <span class="label lg">/</span> disk</span><span class="rule"></span><span class="label ink lg">2026</span></div>
+          <div class="page-content">
+            <div class="grid" style="grid-template-columns:1fr 260px">
+              <div class="cell" style="padding:20px">
+                <div class="label"><span class="mark">*</span> free space</div>
+                <div class="display" style="font-size:clamp(40px,5vw,60px)">212 GB</div>
+                <div class="capacity lg" style="margin-top:12px"><span class="used" style="width:78.7%"></span></div>
+                <span class="label sm corner">of 994.7 GB</span>
+              </div>
+              <div style="display:flex;flex-direction:column">
+                <div class="cell" style="margin-bottom:calc(-1*var(--hair))"><div class="label">reclaimable</div><div class="title" style="font-size:24px">41.2 GB</div><div class="mono" style="font-size:11px;color:var(--graphite)">safe now: 18.4 GB</div></div>
+                <div class="cell"><div class="label">last scan</div><div style="font-weight:600">4 minutes ago</div><span class="btn sm" style="margin-top:8px">Rescan</span></div>
+              </div>
+            </div>
+            <div class="cell bars" style="margin-top:18px">
+              <div class="label">reclaimable by category</div>
+              <div class="bar-row"><span>Project artifacts</span><span class="track"><span style="width:100%"></span></span><span class="size">14.9 GB</span></div>
+              <div class="bar-row"><span>Xcode</span><span class="track"><span style="width:68%"></span></span><span class="size">10.1 GB</span></div>
+              <div class="bar-row"><span>Docker</span><span class="track"><span style="width:44%"></span></span><span class="size">6.6 GB</span></div>
+              <div class="bar-row"><span>JavaScript</span><span class="track"><span style="width:28%"></span></span><span class="size">4.2 GB</span></div>
+              <div class="bar-row"><span>System</span><span class="track"><span style="width:21%"></span></span><span class="size">3.1 GB</span></div>
+              <div class="bar-row"><span>Python</span><span class="track"><span style="width:10%"></span></span><span class="size">1.5 GB</span></div>
+              <div class="bar-row"><span>Dev tools</span><span class="track"><span style="width:5%"></span></span><span class="size">812 MB</span></div>
+              <div style="text-align:right;margin-top:10px"><span class="label sm">click a row to review</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 02 Clean -->
+        <div class="page" role="tabpanel" id="pg-clean" aria-labelledby="rt-clean" hidden>
+          <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">clean <span class="label lg">/</span> caches</span><span class="rule"></span><span class="label ink lg">2026</span></div>
+          <div class="page-content">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <span class="btn sm secondary">Select safe items</span>
+              <span class="btn sm">Review &amp; clean…</span>
+              <span class="rule faint"></span>
+              <span class="mono" style="font-size:12px">4 selected · 12.6 GB</span>
+            </div>
+            <div class="label group-label">xcode</div>
+            <div class="target-row"><span class="check on"></span><span>DerivedData<span class="why">rebuilt automatically on the next build</span></span><span class="risk">○ safe</span><span class="size">8.4 GB</span></div>
+            <div class="target-row"><span class="check"></span><span>iOS device support<span class="why">older versions re-download when a device connects</span></span><span class="risk">◐ review</span><span class="size">1.7 GB</span></div>
+            <div class="label group-label">javascript</div>
+            <div class="target-row"><span class="check on"></span><span>npm cache<span class="why">packages download again when needed</span></span><span class="risk">○ safe</span><span class="size">2.9 GB</span></div>
+            <div class="target-row"><span class="check on"></span><span>pnpm store<span class="why">unreferenced packages only</span></span><span class="risk">○ safe</span><span class="size">1.3 GB</span></div>
+            <div class="label group-label">docker</div>
+            <div class="target-row"><span class="check"></span><span>Build cache<span class="why">next builds are slower until warm</span></span><span class="risk">◐ review</span><span class="size">5.1 GB</span></div>
+            <div class="target-row" style="opacity:.75"><span class="check off-locked"></span><span>Volumes<span class="why">may hold databases; tick each volume yourself in the preview</span></span><span class="risk">● manual only</span><span class="size">1.5 GB</span></div>
+          </div>
+        </div>
+
+        <!-- 03 Projects -->
+        <div class="page" role="tabpanel" id="pg-projects" aria-labelledby="rt-projects" hidden>
+          <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">projects <span class="label lg">/</span> builds</span><span class="rule"></span><span class="label ink lg">2026</span></div>
+          <div class="page-content">
+            <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+              <div class="cell"><div class="label">projects found</div><div class="title" style="font-size:24px">38</div></div>
+              <div class="cell"><div class="label">untouched 30d+</div><div class="title" style="font-size:24px">17</div></div>
+              <div class="cell"><div class="label">build output</div><div class="title" style="font-size:24px">14.9 GB</div></div>
+            </div>
+            <div class="label group-label" style="padding-top:20px">~/code/checkout-v2 <span style="color:var(--graphite)">· untouched 94 days</span></div>
+            <div class="target-row"><span class="check"></span><span class="mono" style="font-size:12px">node_modules</span><span class="risk">◐ review</span><span class="size">1.2 GB</span></div>
+            <div class="target-row"><span class="check on"></span><span class="mono" style="font-size:12px">.next</span><span class="risk">○ safe</span><span class="size">640 MB</span></div>
+            <div class="label group-label">~/code/rust-indexer <span style="color:var(--graphite)">· untouched 61 days</span></div>
+            <div class="target-row"><span class="check"></span><span class="mono" style="font-size:12px">target</span><span class="risk">◐ review</span><span class="size">4.8 GB</span></div>
+            <div class="label group-label">~/code/ml-notes <span style="color:var(--graphite)">· untouched 33 days</span></div>
+            <div class="target-row"><span class="check"></span><span class="mono" style="font-size:12px">.venv</span><span class="risk">◐ review</span><span class="size">2.3 GB</span></div>
+            <div class="target-row"><span class="check on"></span><span class="mono" style="font-size:12px">__pycache__</span><span class="risk">○ safe</span><span class="size">18 MB</span></div>
+            <p class="aside" style="margin-top:12px">node_modules, .next, .turbo, dist, target, virtualenvs, Pods and more</p>
+          </div>
+        </div>
+
+        <!-- 04 Apps & Memory -->
+        <div class="page" role="tabpanel" id="pg-apps" aria-labelledby="rt-apps" hidden>
+          <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">apps <span class="label lg">/</span> memory</span><span class="rule"></span><span class="label ink lg">2026</span></div>
+          <div class="page-content">
+            <div class="grid" style="grid-template-columns:1fr 1fr">
+              <div class="cell">
+                <div class="label">used of 16 GB</div>
+                <div class="display" style="font-size:52px">11.2 GB</div>
+                <div class="mono" style="font-size:11px;color:var(--graphite);margin-top:6px">◐ warning · swap 1.3 GB</div>
+              </div>
+              <div class="cell">
+                <div class="label">last hour</div>
+                <svg class="line-chart" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" aria-label="Memory used over the last hour, average 10.6 GB, peak 12.1 GB">
+                  <line class="grid-l" x1="0" y1="30" x2="300" y2="30"/><line class="grid-l" x1="0" y1="70" x2="300" y2="70"/><line class="grid-l" x1="0" y1="110" x2="300" y2="110"/>
+                  <path class="base" d="M0 14H300"/>
+                  <path class="series" d="M0 62 L20 58 L40 60 L60 52 L80 54 L100 48 L120 50 L140 40 L160 44 L180 36 L200 38 L220 30 L240 34 L260 32 L280 38 L300 35"/>
+                </svg>
+                <div class="mono" style="font-size:10.5px;color:var(--graphite)">avg 10.6 GB · peak 12.1 GB · dashed = total</div>
+              </div>
+            </div>
+            <div class="finding" style="margin-top:18px">
+              <div class="label ink">suggested to quit</div>
+              <div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span><span class="sev">·</span> Slack · 1.8 GB, not used for 3 hours</span><span class="btn sm">Quit</span></div>
+              <div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span><span class="sev">···</span> node · 96% CPU for 20 minutes</span><span class="btn sm">Quit</span></div>
+              <span class="aside" style="font-size:12px">a heuristic: memory, idle time and CPU, never automatic</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 05 Health -->
+        <div class="page" role="tabpanel" id="pg-health" aria-labelledby="rt-health" hidden>
+          <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">health <span class="label lg">/</span> thermal</span><span class="rule"></span><span class="label ink lg">2026</span></div>
+          <div class="page-content">
+            <div class="grid" style="grid-template-columns:1fr 1fr">
+              <div class="cell">
+                <div class="label">thermal state</div>
+                <div class="display" style="font-size:44px">Nominal</div>
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:12px">
+                  <span style="height:8px;background:var(--ink)"></span><span style="height:8px;border:var(--hair) solid var(--rule)"></span><span style="height:8px;border:var(--hair) solid var(--rule)"></span><span style="height:8px;border:var(--hair) solid var(--rule)"></span>
+                </div>
+                <p class="aside" style="font-size:12px;margin-top:8px">running cool; 0 minutes elevated today</p>
+              </div>
+              <div class="cell">
+                <div class="label">sensors <span style="opacity:.7">(experimental)</span></div>
+                <div class="row"><span class="label sm">cpu</span><span class="v">48 °C</span></div>
+                <div class="row"><span class="label sm">gpu</span><span class="v">41 °C</span></div>
+                <div class="row" style="border:0"><span class="label sm">battery</span><span class="v">31 °C</span></div>
+              </div>
+            </div>
+            <div class="finding" style="margin-top:18px">
+              <div style="display:flex;justify-content:space-between"><span class="sev">· low</span><span class="label sm">new startup item</span></div>
+              <div style="font-weight:600">New launch agent since your last review</div>
+              <div class="mono" style="font-size:11.5px;color:var(--graphite)">~/Library/LaunchAgents/com.example.updater.plist</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><span class="btn sm secondary">Why?</span><span class="btn sm secondary">Reveal</span><span class="btn sm secondary">Accept change</span><span class="btn sm quiet">Dismiss</span></div>
+            </div>
+            <p class="aside" style="margin-top:12px">heuristics, not antivirus. alerts only; nothing is killed or deleted for you</p>
+          </div>
+        </div>
+
+        <!-- 06 History -->
+        <div class="page" role="tabpanel" id="pg-history" aria-labelledby="rt-history" hidden>
+          <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">history <span class="label lg">/</span> log</span><span class="rule"></span><span class="label ink lg">2026</span></div>
+          <div class="page-content">
+            <div class="cell">
+              <div class="label">reclaimed this week</div>
+              <div class="display" style="font-size:56px">14 GB</div>
+              <svg class="line-chart" viewBox="0 0 300 110" preserveAspectRatio="none" role="img" aria-label="Free space over seven days, rising from 196 to 212 GB" style="margin-top:10px">
+                <line class="grid-l" x1="0" y1="20" x2="300" y2="20"/><line class="grid-l" x1="0" y1="60" x2="300" y2="60"/><line class="grid-l" x1="0" y1="100" x2="300" y2="100"/>
+                <path class="base" d="M0 82 L50 86 L100 84 L150 90 L200 92 L250 88 L300 90"/>
+                <path class="series" d="M0 80 L50 84 L100 88 L150 60 L200 62 L250 38 L300 34"/>
+              </svg>
+              <div class="mono" style="font-size:10.5px;color:var(--graphite)">free space, 7 days · dashed = last week</div>
+            </div>
+            <div class="tree" style="margin-top:18px">
+              <div class="t-row"><span>Dec 14 · 09:12</span><span>Trash · 4 targets · 9.1 GB</span></div>
+              <div class="t-row"><span>Dec 11 · 18:40</span><span>Trash · 2 targets · 3.6 GB</span></div>
+              <div class="t-row"><span>Dec 09 · 08:55</span><span>Trash · 1 target · 1.3 GB</span></div>
+            </div>
+            <p class="aside" style="margin-top:12px">every action is appended to clean-log.jsonl on your Mac</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Safety ================= -->
+<section id="safety">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="idx">02</span><h2 class="label ink lg">Deletion safety is the product</h2><span class="rule"></span><span class="label lg">no shortcuts</span>
+    </div>
+    <p class="section-lede">There is one way to remove anything, and every button goes through it. Quick clean, the morning greeting and "Select safe items" all end at the same preview.</p>
+
+    <ol class="grid pipeline" style="list-style:none">
+      <li class="cell"><span class="step-n">01</span><div class="title step-t">Scan</div><p>Reads sizes only. Nothing is touched.</p></li>
+      <li class="cell"><span class="step-n">02</span><div class="title step-t">Preview</div><p>Every exact path and its size, before anything moves.</p></li>
+      <li class="cell"><span class="step-n">03</span><div class="title step-t">Confirm</div><p>You press a button that names the count and the size. Cancel has focus.</p></li>
+      <li class="cell"><span class="step-n">04</span><div class="title step-t">Trash</div><p>Moved to the Trash by default. Permanent delete is opt-in, twice.</p></li>
+      <li class="cell"><span class="step-n">05</span><div class="title step-t">Log</div><p>Written to a local log you can read later. Failures listed too.</p></li>
+    </ol>
+
+    <div class="preview-wrap">
+      <div class="preview" aria-label="Example of the preview sheet">
+        <div class="sheet-header"><span class="wordmark">storagehub</span><span class="rule short"></span><span class="parts label ink lg">preview</span><span class="rule"></span><span class="label ink lg">4 targets</span></div>
+        <div class="p-body">
+          <div class="tree">
+            <div class="t-row target"><span>Xcode DerivedData</span><span class="mono">8.4 GB</span></div>
+            <div class="t-row path"><span>~/Library/Developer/Xcode/DerivedData/App-gqzx…</span><span>5.2 GB</span></div>
+            <div class="t-row path"><span>~/Library/Developer/Xcode/DerivedData/Kit-bwhe…</span><span>3.2 GB</span></div>
+            <div class="t-row target"><span>npm cache</span><span class="mono">2.9 GB</span></div>
+            <div class="t-row path"><span>~/.npm/_cacache</span><span>2.9 GB</span></div>
+            <div class="t-row target"><span>pnpm store</span><span class="mono">1.3 GB</span></div>
+            <div class="t-row path"><span>pnpm store prune</span><span>1.3 GB</span></div>
+            <div class="t-row target"><span>.next in checkout-v2</span><span class="mono">640 MB</span></div>
+            <div class="t-row path"><span>~/code/checkout-v2/.next</span><span>640 MB</span></div>
+          </div>
+          <div class="segmented" role="img" aria-label="Mode: Move to Trash selected"><span class="on">Move to Trash</span><span>Delete permanently</span></div>
+          <div class="total"><span class="label ink">total</span><span class="title">13.2 GB</span></div>
+        </div>
+        <div class="p-actions">
+          <span class="btn secondary">Cancel</span>
+          <span class="btn danger">Move to Trash 5 items · 13.2 GB</span>
+        </div>
+      </div>
+
+      <div class="never">
+        <div class="label ink" style="margin-bottom:6px">what it never does</div>
+        <div class="row"><span class="k"><span class="glyph">×</span><span><b>Delete without a preview</b><small>No code path skips the preview and the log entry.</small></span></span></div>
+        <div class="row"><span class="k"><span class="glyph">×</span><span><b>Touch a Docker volume on its own</b><small>Volumes can hold databases. You tick each one by hand.</small></span></span></div>
+        <div class="row"><span class="k"><span class="glyph">×</span><span><b>Kill a process for you</b><small>Security findings alert only. Quit is always your click.</small></span></span></div>
+        <div class="row"><span class="k"><span class="glyph">×</span><span><b>Phone home</b><small>No telemetry, no account. The update check is off until you turn it on.</small></span></span></div>
+        <div class="row"><span class="k"><span class="glyph">×</span><span><b>Ask for root</b><small>No privileged helper. Everything runs as you.</small></span></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Targets ================= -->
+<section id="targets">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="idx">03</span><h2 class="label ink lg">What it finds</h2><span class="rule"></span><span class="label lg">a registry, not guesswork</span>
+    </div>
+    <p class="section-lede">Each target is a known location with a risk tier and a one-line note on what happens if you remove it. Tools you don't have installed are listed as unavailable, not guessed at.</p>
+
+    <div class="grid targets">
+      <div class="cell"><div class="label">xcode</div><ul>
+        <li><span>DerivedData</span><span class="risk">○ safe</span></li>
+        <li><span>Archives</span><span class="risk">◐ review</span></li>
+        <li><span>iOS device support</span><span class="risk">◐ review</span></li>
+        <li><span>Unused simulator runtimes</span><span class="risk">◐ review</span></li>
+      </ul></div>
+      <div class="cell"><div class="label">javascript</div><ul>
+        <li><span>npm cache</span><span class="risk">○ safe</span></li>
+        <li><span>pnpm store</span><span class="risk">○ safe</span></li>
+        <li><span>Yarn cache</span><span class="risk">○ safe</span></li>
+        <li><span>Stale node_modules</span><span class="risk">◐ review</span></li>
+      </ul></div>
+      <div class="cell"><div class="label">docker</div><ul>
+        <li><span>Dangling images</span><span class="risk">◐ review</span></li>
+        <li><span>Stopped containers</span><span class="risk">◐ review</span></li>
+        <li><span>Build cache</span><span class="risk">◐ review</span></li>
+        <li><span>Volumes</span><span class="risk">● manual only</span></li>
+      </ul></div>
+      <div class="cell"><div class="label">python + ml</div><ul>
+        <li><span>pip cache</span><span class="risk">○ safe</span></li>
+        <li><span>uv cache</span><span class="risk">○ safe</span></li>
+        <li><span>Stale virtualenvs</span><span class="risk">◐ review</span></li>
+        <li><span>Hugging Face hub</span><span class="risk">◐ review</span></li>
+      </ul></div>
+      <div class="cell"><div class="label">dev tools</div><ul>
+        <li><span>Homebrew cleanup</span><span class="risk">○ safe</span></li>
+        <li><span>Cargo registry</span><span class="risk">○ safe</span></li>
+        <li><span>Go module cache</span><span class="risk">○ safe</span></li>
+        <li><span>VS Code + Cursor caches</span><span class="risk">○ safe</span></li>
+      </ul></div>
+      <div class="cell"><div class="label">system</div><ul>
+        <li><span>App caches</span><span class="risk">○ safe</span></li>
+        <li><span>Installers in Downloads</span><span class="risk">◐ review</span></li>
+        <li><span>Time Machine snapshots</span><span class="risk">◐ review</span></li>
+        <li><span>iOS backups</span><span class="risk">◐ review</span></li>
+      </ul></div>
+    </div>
+    <div class="legend label">
+      <span><span class="ink">○</span> safe · regenerates</span>
+      <span><span class="ink">◐</span> review · unchecked by default</span>
+      <span><span class="ink">●</span> manual only · never selected for you</span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Light ================= -->
+<section id="light">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="idx">04</span><h2 class="label ink lg">An optimizer that stays light</h2><span class="rule"></span><span class="label lg">measured, not promised</span>
+    </div>
+    <div class="grid light-grid">
+      <div class="cell">
+        <div class="label"><span class="mark">*</span> average cpu, idle</div>
+        <div class="display">0.67%</div>
+        <p class="aside">of one core over 30 minutes, popover closed. budget is 1%</p>
+      </div>
+      <div class="cell">
+        <div class="label">what keeps it quiet</div>
+        <div class="row"><span>Popover closed</span><span class="v">30 s samples</span></div>
+        <div class="row"><span>Popover open</span><span class="v">3 s samples</span></div>
+        <div class="row"><span>Free space</span><span class="v">every 60 s</span></div>
+        <div class="row" style="border:0"><span>Battery saver</span><span class="v">intervals ×3</span></div>
+      </div>
+      <div class="cell">
+        <div class="label">also in the menu bar</div>
+        <div class="row"><span>Morning greeting</span><span class="v">once a day</span></div>
+        <div class="row"><span>Weekly report</span><span class="v">built locally</span></div>
+        <div class="row"><span>Light + dark</span><span class="v">follows system</span></div>
+        <div class="row" style="border:0"><span>Dock icon</span><span class="v">none</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Install ================= -->
+<section id="install">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="idx">05</span><h2 class="label ink lg">Install</h2><span class="rule"></span><span class="label lg">ad-hoc signed / not notarized</span>
+    </div>
+    <p class="section-lede">StorageHub is a personal project without a paid Apple developer account, so macOS asks you to approve it once. That is expected.</p>
+    <div class="grid install">
+      <div class="cell">
+        <div class="label">steps</div>
+        <ol class="steps">
+          <li><span>Download <code class="inline">StorageHub-0.1.0.dmg</code> from GitHub Releases. Optionally compare <code class="inline">shasum -a 256</code> with the <code class="inline">.sha256</code> file.</span></li>
+          <li><span>Open the DMG and drag StorageHub onto Applications.</span></li>
+          <li><span>Open it. When macOS says it can't verify the app, click <b>Done</b>.</span></li>
+          <li><span>In System Settings › Privacy &amp; Security, click <b>Open Anyway</b> and confirm.</span></li>
+          <li><span>A drive icon appears in the menu bar. There is no Dock icon.</span></li>
+        </ol>
+      </div>
+      <div class="cell" style="display:flex;flex-direction:column;gap:14px">
+        <div class="label">if open anyway doesn't appear</div>
+        <p style="font-size:14px">This removes the download quarantine flag from this one app only.</p>
+        <pre class="code"><code id="xattr-cmd">xattr -dr com.apple.quarantine /Applications/StorageHub.app</code><button class="btn sm secondary copy" type="button" data-copy="xattr-cmd">Copy</button></pre>
+        <div class="label" style="margin-top:6px">requirements</div>
+        <div class="row"><span>macOS</span><span class="v">14 Sonoma or later</span></div>
+        <div class="row"><span>Mac</span><span class="v">Apple silicon or Intel</span></div>
+        <div class="row" style="border:0"><span>Full Disk Access</span><span class="v">optional, explained first</span></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:6px">
+          <a class="btn solid" href="https://github.com/zk19604/mac-storage-hub/releases/latest">Download the DMG</a>
+          <a class="btn secondary" href="https://github.com/zk19604/mac-storage-hub#build-test-run">Build from source</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="wordmark">storagehub</span>
+    <span class="rule" aria-hidden="true"></span>
+    <span class="aside" style="font-size:12px">heuristics, not antivirus</span>
+    <span class="rule" aria-hidden="true"></span>
+    <nav aria-label="Footer">
+      <a class="label ink" href="https://github.com/zk19604/mac-storage-hub">github</a>
+      <a class="label ink" href="https://github.com/zk19604/mac-storage-hub/releases">releases</a>
+      <a class="label ink" href="#top">top ↑</a>
+    </nav>
+    <span class="label ink">2026</span>
+  </div>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
