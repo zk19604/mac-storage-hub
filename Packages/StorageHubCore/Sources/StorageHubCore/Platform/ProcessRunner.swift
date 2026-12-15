@@ -145,9 +145,11 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
         for fd in outFD + errFD { posix_spawn_file_actions_addclose(&actions, fd) }
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
         posix_spawnattr_setpgroup(&attributes, 0)
-        let argv = ([executable] + spec.arguments).map { strdup($0) } + [nil]
+        // Explicit element types: older compilers (Xcode 16 in CI) can't infer `map(strdup) + [nil]`.
+        let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + spec.arguments).map { strdup($0) } + [nil]
         // No DYLD_*, shell startup variables, language loaders, credentials, or cache overrides.
-        let env = ["PATH=" + path, "LANG=C", "LC_ALL=C"].map { strdup($0) } + [nil]
+        let envStrings: [String] = ["PATH=" + path, "LANG=C", "LC_ALL=C"]
+        let env: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) } + [nil]
         defer { for value in argv + env { if let value { free(value) } } }
         var pid: pid_t = 0
         let error = argv.withUnsafeBufferPointer { args in

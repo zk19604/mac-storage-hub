@@ -17,6 +17,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # The runner's Xcode is older than a developer Mac's; print it so compiler differences are easy to spot.
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
       - name: Core tests
         run: scripts/test-core.sh
       - name: Type-check app sources
