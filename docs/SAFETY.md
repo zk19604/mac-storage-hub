@@ -65,3 +65,6 @@ Tools run without inherited PATH, cache overrides, shell startup files, dynamic-
 
 ## Tool cleanup fallback (ADR 048)
 Tool commands still never run for cleanup, except the two exact `simctl` specs in `ToolCleanupPolicy`. Where a target allows it, the fallback trashes the contents of the registry's own cache folder, validated through PathSafety at plan and execution time and listed in the preview. Nothing the app cannot clean is counted as selected.
+
+## Downloads exception (ADR 049)
+`~/Downloads` stays protected except for a non-hidden `.dmg`, `.pkg`, `.mpkg`, `.xip` or `.app` directly inside it. Nested items, other file types and symlinks are refused. Symlinks inside a cache folder are skipped by the plan rather than failed.

@@ -102,6 +102,11 @@ public struct PathSafety: Sendable {
         // Every top-level folder (Documents, Desktop, Library, .ssh, ...) is off limits as a whole.
         if relative.count == 1 { throw PathSafetyError.protectedLocation("~/\(relative[0])") }
 
+        // One narrow exception: an installer or app bundle directly inside ~/Downloads (the downloads_installers
+        // target). Anything nested, hidden or of another type in Downloads stays protected.
+        if relative.count == 2, relative[0].caseInsensitiveCompare("Downloads") == .orderedSame,
+           Self.isDownloadedInstaller(relative[1]) { return }
+
         if ["Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", ".ssh", ".gnupg"].contains(where: {
             relative[0].caseInsensitiveCompare($0) == .orderedSame
         }) { throw PathSafetyError.protectedLocation("user data or credentials") }
@@ -116,6 +121,12 @@ public struct PathSafety: Sendable {
                 }
             }
         }
+    }
+
+    static func isDownloadedInstaller(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        guard !lower.hasPrefix(".") else { return false }
+        return (TargetRegistry.installerSuffixes + [".app"]).contains { lower.hasSuffix($0) && lower.count > $0.count }
     }
 
     private static func components(_ path: String) -> [String] {

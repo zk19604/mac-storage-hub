@@ -136,7 +136,8 @@ public actor Cleaner {
 
     private func contentsItems(target: CleanupTarget, root: URL, method: DeletionMethod,
                                warnings: [String]) -> [CleanPlanItem] {
-        guard let children = try? fs.listDirectory(root) else {
+        // Symlinks are left alone: they take no space, and PathSafety refuses them by design.
+        guard let children = (try? fs.listDirectory(root))?.filter({ !$0.isSymlink }) else {
             // Unreadable folder: show it blocked rather than silently dropping it.
             return [CleanPlanItem(
                 id: "\(target.id)|\(root.path)", targetID: target.id, name: target.name, risk: target.risk,
@@ -381,12 +382,18 @@ public actor Cleaner {
     }
 
     private func runCommand(_ item: CleanPlanItem, spec: CommandSpec, fallback: [URL]) async -> ItemResult {
+        let freeBefore = try? disk?.current().availableBytes
         let result = await runner.runCleanup(spec)
         switch result.status {
         case .exited(0):
             // Prefer the re-measured difference over the pre-clean estimate.
             var reclaimed = item.estimatedBytes
             if let after = await remeasure(item.targetID) { reclaimed = max(0, item.estimatedBytes - after) }
+            // Some tools (simctl) finish deleting in the background, so the re-measure can still see the data.
+            // Measured free-space growth, capped at the estimate, is then the better number.
+            if let before = freeBefore, let after = try? disk?.current().availableBytes {
+                reclaimed = max(reclaimed, min(item.estimatedBytes, max(0, after - before)))
+            }
             return makeResult(item, .succeeded, reclaimed: reclaimed, paths: [])
         case .notInstalled:
             guard !fallback.isEmpty else {

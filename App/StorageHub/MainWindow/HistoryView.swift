@@ -46,6 +46,8 @@ struct HistoryView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 18)
             }
+            // Newest first: open at the top, not wherever the lazy stack's height estimate lands.
+            .defaultScrollAnchor(.top)
         }
         .task { await model.reloadHistory() }
     }

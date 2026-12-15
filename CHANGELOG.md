@@ -10,6 +10,8 @@ All notable changes. Versions follow semantic versioning; `scripts/bump-version.
 - Cleanup for Hugging Face models, Chrome's on-device AI model, VS Code and Cursor caches, downloaded aerial wallpapers, simulator runtimes unused for 30 days, and installers left in Downloads.
 
 ### Fixed
+- Installers in Downloads can be moved to the Trash (they were always refused). Homebrew's cache links are skipped instead of failing. Simulator runtimes that finish deleting in the background report the space freed instead of 0.
+- History opens at the newest entry. The cleanup summary offers Full Disk Access when the Trash can't be emptied from the app.
 - The selected size now matches what the preview cleans. npm, pip, uv, Yarn and Homebrew caches move to the Trash instead of showing as blocked; items StorageHub can't clean show the command to run instead of being counted.
 - Per-app caches from the last scan show up right after launch instead of only after a rescan.
 - Projects you add now appear on the Clean page (they were only listed under Projects › Clean up), grouped by the project you added rather than its subfolders.

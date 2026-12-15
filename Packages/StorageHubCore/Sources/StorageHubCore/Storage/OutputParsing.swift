@@ -93,7 +93,9 @@ public enum SimulatorRuntimes {
         var total: Int64 = 0
         var names: [String] = []
         for value in json.values.prefix(200) {
+            // A runtime simctl is already deleting ("Deleting") is space that's on its way out, not reclaimable.
             guard let runtime = value as? [String: Any], runtime["deletable"] as? Bool == true,
+                  (runtime["state"] as? String).map({ $0 == "Ready" }) ?? true,
                   let used = (runtime["lastUsedAt"] as? String).flatMap(iso.date(from:)), used < cutoff else { continue }
             let size = (runtime["sizeBytes"] as? NSNumber)?.int64Value ?? 0
             total += min(max(0, size), 1 << 40)

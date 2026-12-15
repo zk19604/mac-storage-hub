@@ -177,7 +177,12 @@ private struct ResultsView: View {
                                   systemImage: "trash")
                                 .font(.callout)
                             Spacer()
-                            Button("Empty Trash…") { model.prepareEmptyTrash() }.buttonStyle(.sheetSecondary)
+                            // Without Full Disk Access the app can't read ~/.Trash, so it can't preview emptying it.
+                            if model.fdaStatus == .granted {
+                                Button("Empty Trash…") { model.prepareEmptyTrash() }.buttonStyle(.sheetSecondary)
+                            } else {
+                                Button("Grant access to empty it") { model.openFullDiskAccessSettings() }.buttonStyle(.sheetSecondary)
+                            }
                         }
                     }
                 }
