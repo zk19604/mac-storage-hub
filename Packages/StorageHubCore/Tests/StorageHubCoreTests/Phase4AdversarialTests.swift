@@ -58,7 +58,7 @@ struct Phase4AdversarialTests {
         let evaluator = CachedSignatureEvaluator(backend: backend)
         _ = await evaluator.evaluate(path: file.path)
         var before = stat(); lstat(file.path, &before)
-        Thread.sleep(forTimeInterval: 0.02)
+        try await Task.sleep(nanoseconds: 20_000_000)
         let handle = try FileHandle(forWritingTo: file)
         try handle.write(contentsOf: Data(repeating: 0x41, count: 64)); try handle.close()
         var times = [timespec](repeating: before.st_mtimespec, count: 2)
@@ -70,7 +70,8 @@ struct Phase4AdversarialTests {
 
     /// P4-04: hanging signature checks must not pile up threads without limit.
     @Test func hungSignatureChecksAreCapped() async {
-        let backend = FakeSignatureBackend(delay: 1.5)
+        // Hangs longer than any loaded test run takes to make 40 calls, so no slot frees up mid-loop.
+        let backend = FakeSignatureBackend(delay: 30)
         let evaluator = CachedSignatureEvaluator(backend: backend, timeout: 0.05,
                                                  stamp: { p in FileStamp(device: 1, inode: UInt64(p.count), size: 1, mtime: 1) })
         for i in 0..<40 { _ = await evaluator.evaluate(path: "/p/\(String(repeating: "x", count: i + 1))") }

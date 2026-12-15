@@ -269,11 +269,13 @@ struct SignatureTests {
     }
 
     @Test func timeoutsAndSizeLimitsReturnUnknown() async {
-        let slow = CachedSignatureEvaluator(backend: FakeSignatureBackend(table: ["/x": devID], delay: 2), timeout: 0.2,
+        // The check hangs far longer than the bound below, so passing proves the caller isn't held for it.
+        // The bound is loose because a loaded test run (3-core CI) can take seconds just to resume the caller.
+        let slow = CachedSignatureEvaluator(backend: FakeSignatureBackend(table: ["/x": devID], delay: 30), timeout: 0.2,
                                             stamp: { _ in FileStamp(device: 1, inode: 1, size: 1, mtime: 1) })
         let start = Date()
         #expect(await slow.evaluate(path: "/x").kind == .unknown)
-        #expect(Date().timeIntervalSince(start) < 1.5)
+        #expect(Date().timeIntervalSince(start) < 10)
         let huge = CachedSignatureEvaluator(backend: FakeSignatureBackend(), maxFileBytes: 100,
                                             stamp: { _ in FileStamp(device: 1, inode: 1, size: 101, mtime: 1) })
         #expect(await huge.evaluate(path: "/big").kind == .unknown)
