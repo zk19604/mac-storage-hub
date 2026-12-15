@@ -57,10 +57,11 @@ private struct ArtifactCleanupView: View {
     }
 
     private var groups: [ProjectGroup] {
-        let byProject = Dictionary(grouping: model.artifacts, by: { $0.projectRoot.path })
-        let built = byProject.map { path, items in
-            ProjectGroup(id: path, name: items[0].projectName, root: items[0].projectRoot,
-                         modified: items[0].projectLastModified, isStale: items[0].isStale,
+        let byProject = Dictionary(grouping: model.artifacts, by: { model.projects.owner(of: $0) })
+        let built = byProject.map { owner, items in
+            ProjectGroup(id: owner.path, name: owner.lastPathComponent, root: owner,
+                         modified: items.map(\.projectLastModified).max() ?? .distantPast,
+                         isStale: items.allSatisfy(\.isStale),
                          items: items.sorted { $0.bytes > $1.bytes })
         }
         switch sort {
@@ -138,7 +139,8 @@ private struct ArtifactCleanupView: View {
     }
 }
 
-private struct ArtifactRow: View {
+/// One build-output folder with its checkbox. Shared by the Clean page and Projects › Clean up (one selection).
+struct ArtifactRow: View {
     @Environment(AppModel.self) private var model
     let artifact: ProjectArtifact
 

@@ -213,6 +213,20 @@ struct CleanerTests {
         #expect(await rig.log.read().first?.targetID == "stale_node_modules")
     }
 
+    /// The app drops cleaned artifacts from every list by matching `removedPaths` against `ProjectArtifact.id`.
+    /// Artifacts loaded from the scan cache carry a trailing slash; the match must still hold.
+    @Test func cleanedArtifactReportsItsOwnIDAsRemoved() async throws {
+        let rig = try Rig()
+        let nm = try rig.t.dir("home/Developer/app/node_modules")
+        try rig.t.file("home/Developer/app/node_modules/pkg/index.js", bytes: 9_000)
+        let cached = try #require(URL(string: "file://" + nm.path + "/"))
+        let artifact = ProjectArtifact(url: cached, kind: .nodeModules, bytes: 12_288, projectName: "app",
+                                       projectRoot: nm.deletingLastPathComponent(), projectLastModified: .distantPast, isStale: true)
+        let plan = await rig.plan([], artifacts: [artifact], artifactIDs: [artifact.id])
+        let report = await rig.cleaner.execute(plan, dryRun: false)
+        #expect(report.results.flatMap(\.removedPaths).contains(artifact.id), "\(report.results.flatMap(\.removedPaths)) vs \(artifact.id)")
+    }
+
     @Test func failedCommandIsReportedAndLogged() async throws {
         let rig = try Rig()
         let dir = try rig.t.dir("home/.tool/cache")

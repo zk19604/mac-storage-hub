@@ -7,7 +7,7 @@ struct CleanView: View {
     private static let cacheRowLimit = 25
 
     var body: some View {
-        SheetPage(parts: ["clean", "caches", "tools"]) {
+        SheetPage(parts: ["clean", "caches", "projects"]) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.needsFullDiskAccess {
@@ -19,6 +19,7 @@ struct CleanView: View {
                     if model.lastScanDate == nil {
                         SheetEmptyState(title: "Scan first", detail: "run a scan from Overview to see what can be cleaned")
                     }
+                    projectsSection
                     ForEach(TargetCategory.allCases.filter { $0 != .projectArtifacts }, id: \.self) { category in
                         let rows = rows(in: category)
                         if !rows.isEmpty {
@@ -39,6 +40,46 @@ struct CleanView: View {
                 .padding(18)
             }
             footer
+        }
+        .task { await model.projects.refreshIfStale() }
+    }
+
+    /// Build output in tracked projects. These used to live only under Projects › Clean up, so projects added
+    /// there never showed up here, where people actually clean.
+    @ViewBuilder private var projectsSection: some View {
+        let byProject = Dictionary(grouping: model.artifacts.filter { $0.bytes > 0 }, by: { model.projects.owner(of: $0) })
+        let groups = byProject
+            .map { owner, items in (owner: owner, items: items.sorted { $0.bytes > $1.bytes }, bytes: items.reduce(0) { $0 + $1.bytes }) }
+            .sorted { $0.bytes > $1.bytes }
+        if !groups.isEmpty {
+            GridCell(label: "Projects", caption: ByteFormat.string(groups.reduce(0) { $0 + $1.bytes })) {
+                HStack {
+                    Aside(text: "build output in your tracked projects · review tier, never pre-selected")
+                    Spacer()
+                    Button("Select all stale") { model.selectAllStaleArtifacts() }
+                        .buttonStyle(.sheet(.secondary))
+                        .disabled(!model.artifacts.contains(where: \.isStale))
+                    Button("Manage projects") { model.mainSection = .artifacts }.buttonStyle(.sheet(.quiet))
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups, id: \.owner.path) { group in
+                        HStack(spacing: 8) {
+                            Text(verbatim: DisplayText.escaped(group.owner.lastPathComponent)).font(Theme.title(13))
+                            if group.items.allSatisfy(\.isStale) { StaleBadge() }
+                            Spacer()
+                            Text(ByteFormat.string(group.bytes)).font(Theme.mono(11)).foregroundStyle(Theme.graphite)
+                        }
+                        .padding(.top, 10)
+                        ForEach(group.items) { ArtifactRow(artifact: $0) }
+                    }
+                }
+            }
+            .padding(.bottom, -Theme.hairline)
+        } else if model.lastScanDate != nil && model.settings.projectRoots.isEmpty {
+            SheetBanner(text: "Project build output (node_modules, .next, virtualenvs) shows here once you add projects.", mark: false) {
+                Button("Find projects") { model.mainSection = .artifacts }.buttonStyle(.sheet(.secondary))
+            }
+            .padding(.bottom, 14)
         }
     }
 

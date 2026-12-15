@@ -52,6 +52,16 @@ final class ProjectsModel {
         await add(roots: ProjectDiscovery.rootsToAdd(for: suggestions, home: home))
     }
 
+    /// The project a build folder belongs to, as the user thinks of it: the outermost discovered project
+    /// ("Cambridge-Assistant"), not the nearest manifest ("web"). Falls back to the scanner's project root.
+    func owner(of artifact: ProjectArtifact) -> URL {
+        let path = artifact.url.standardizedFileURL.path
+        if let project = result?.projects.first(where: { path.hasPrefix($0.url.standardizedFileURL.path + "/") }) {
+            return project.url
+        }
+        return artifact.projectRoot
+    }
+
     /// Paths the user may remove from tracking (only exact roots they or "Add" put there).
     func isRoot(_ project: DiscoveredProject) -> Bool {
         app?.settings.projectRoots.contains(project.url.path) ?? false
