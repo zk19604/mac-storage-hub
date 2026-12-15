@@ -49,6 +49,8 @@ extension TargetRegistry {
         }
     }
 
+    public static func downloadsTargets(context: Context, fs: FileSystem) -> [CleanupTarget] { [] }
+
     /// Folders covered by dedicated targets (so they aren't counted twice) or owned by StorageHub.
     static let libraryCacheExclusions: Set<String> = [
         "Homebrew", "pip", "uv", "pypoetry", "CocoaPods", "Yarn", "next-swc", "turborepo",

@@ -41,6 +41,7 @@ public enum OutputParser: Sendable, Hashable {
     case dockerReclaimable(DockerResource)
     case localSnapshots
     case simctlUnavailableDevices(devicesRoot: URL)
+    case simctlRuntimes(unusedForDays: Int)
 }
 
 public enum Detection: Sendable {

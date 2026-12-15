@@ -49,6 +49,18 @@ final class FakeProcessRunner: ProcessRunner, @unchecked Sendable {
     private var _calls: [CommandSpec] = []
     /// What to return for commands with no canned response.
     var fallback = CommandResult(status: .notInstalled)
+    /// Mirrors LocalProcessRunner: set to refuse tool-run cleanup the way the live adapter does.
+    var refuseCleanup: String?
+    var boundCleanup: Set<CommandSpec> = []
+
+    var cleanupUnavailableReason: String? { refuseCleanup }
+    func cleanupUnavailableReason(for spec: CommandSpec) -> String? {
+        boundCleanup.contains(spec) ? nil : refuseCleanup
+    }
+    func runCleanup(_ spec: CommandSpec) async -> CommandResult {
+        if let reason = cleanupUnavailableReason(for: spec) { return CommandResult(status: .failedToLaunch(reason)) }
+        return await run(spec)
+    }
 
     init(_ responses: [String: CommandResult] = [:]) { self.responses = responses }
 

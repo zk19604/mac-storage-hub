@@ -39,6 +39,8 @@ public actor Cleaner {
     // MARK: - Plan
 
     /// Builds the exact list of actions. Nothing here changes the disk.
+    public static func canClean(_ target: CleanupTarget, runner: ProcessRunner) -> Bool { false }
+
     public func makePlan(targets: [CleanupTarget], scans: [String: TargetScan], artifacts: [ProjectArtifact],
                          selection: CleanSelection, policy: DeletionPolicy) -> CleanPlan {
         let runningNames = Set(running.runningNames().map { $0.lowercased() })

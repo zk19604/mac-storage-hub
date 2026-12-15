@@ -47,7 +47,12 @@ public protocol ProcessRunner: Sendable {
     var cleanupUnavailableReason: String? { get }
 }
 
+public enum ToolCleanupPolicy {
+    public static let boundCommands: Set<CommandSpec> = []
+}
+
 extension ProcessRunner {
+    public func cleanupUnavailableReason(for spec: CommandSpec) -> String? { cleanupUnavailableReason }
     public var cleanupUnavailableReason: String? { nil }
     public func runCleanup(_ spec: CommandSpec) async -> CommandResult { await run(spec) }
 }

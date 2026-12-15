@@ -8,7 +8,7 @@ public struct ParsedOutput: Sendable, Equatable {
 
 extension OutputParser {
     /// Returns nil when the output isn't in the expected shape.
-    public func parse(_ stdout: String) -> ParsedOutput? {
+    public func parse(_ stdout: String, now: Date = Date()) -> ParsedOutput? {
         guard stdout.utf8.count <= 1_048_576 else { return nil }
         switch self {
         case .firstLinePath:
@@ -40,6 +40,8 @@ extension OutputParser {
                 }
             })
             return ParsedOutput(paths: safe.sorted().map { root.appendingPathComponent($0) })
+        case .simctlRuntimes:
+            return nil
         }
     }
 }
