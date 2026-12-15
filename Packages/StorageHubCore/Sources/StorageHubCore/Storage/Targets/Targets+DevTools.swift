@@ -10,7 +10,9 @@ extension TargetRegistry {
                 explanation: "Downloaded bottles and old versions of installed formulae (`brew cleanup -s`). Installed software is untouched.",
                 detection: .command(CommandSpec("brew", ["--cache"]), parser: .firstLinePath,
                                     fallbackPaths: [c.path("Library/Caches/Homebrew")]),
-                cleanAction: .command(CommandSpec("brew", ["cleanup", "-s"]), fallbackDeletesPaths: false)),
+                cleanAction: .command(CommandSpec("brew", ["cleanup", "-s"]), fallbackDeletesPaths: true)),
+            editorCaches(c, id: "vscode_caches", name: "VS Code caches", folder: "Code", process: "Code"),
+            editorCaches(c, id: "cursor_caches", name: "Cursor caches", folder: "Cursor", process: "Cursor"),
             CleanupTarget(
                 id: "cargo_registry_cache", name: "Cargo registry cache", category: .devtools, risk: .safe,
                 explanation: "Downloaded crates and their extracted sources. Re-downloaded on the next build.",
@@ -37,5 +39,17 @@ extension TargetRegistry {
                 detection: .command(CommandSpec("go", ["env", "GOMODCACHE"]), parser: .firstLinePath, fallbackPaths: []),
                 cleanAction: .command(CommandSpec("go", ["clean", "-modcache"]), fallbackDeletesPaths: false)),
         ]
+    }
+
+    /// Electron editors keep caches next to settings in Application Support. Only the cache folders are listed;
+    /// `User` (settings, snippets, workspace state), `Backups` and extensions are never touched.
+    static func editorCaches(_ c: Context, id: String, name: String, folder: String, process: String) -> CleanupTarget {
+        let root = c.path("Library/Application Support/\(folder)")
+        let caches = ["Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache", "logs"]
+        return CleanupTarget(
+            id: id, name: name, category: .devtools, risk: .safe,
+            explanation: "Compiled code, downloaded extension installers, GPU caches and logs. \(name.replacingOccurrences(of: " caches", with: "")) rebuilds them; quit it first.",
+            detection: .paths(caches.map { root.appendingPathComponent($0) }),
+            cleanAction: .deletePaths(.itself), runningGuard: process)
     }
 }

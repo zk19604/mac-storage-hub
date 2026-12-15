@@ -49,6 +49,20 @@ struct MenuBarLabel: View {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
+            // `-rescan` measures everything (read-only); `-open-preview` then builds the plan for the current
+            // selection and shows the preview sheet. Neither cleans anything.
+            if args.contains("-rescan") {
+                model.startScan()
+                try? await Task.sleep(for: .seconds(1))
+                while model.isScanning { try? await Task.sleep(for: .milliseconds(250)) }
+            }
+            if args.contains("-open-preview") {
+                // Wait for the cached scan and its default selection to load, as a person would.
+                for _ in 0..<80 where model.lastScanDate == nil || model.selectionCount == 0 {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                model.prepareSelectionPlan()
+            }
         }
         #endif
     }

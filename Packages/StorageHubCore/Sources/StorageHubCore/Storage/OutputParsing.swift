@@ -40,8 +40,8 @@ extension OutputParser {
                 }
             })
             return ParsedOutput(paths: safe.sorted().map { root.appendingPathComponent($0) })
-        case .simctlRuntimes:
-            return nil
+        case .simctlRuntimes(let days):
+            return SimulatorRuntimes.unused(forDays: days, from: stdout, now: now)
         }
     }
 }
@@ -78,5 +78,36 @@ public enum DockerDF {
             return Int64(bytes)
         }
         return nil
+    }
+}
+
+public enum SimulatorRuntimes {
+    /// Parses `xcrun simctl runtime list -j`. Counts what `simctl runtime delete --notUsedSinceDays <days>`
+    /// removes: deletable runtimes last used more than `days` ago. Never-used runtimes aren't counted (simctl's
+    /// rule for them isn't documented), so the estimate can only be low, never high.
+    public static func unused(forDays days: Int, from output: String, now: Date) -> ParsedOutput? {
+        guard let data = output.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let cutoff = now.addingTimeInterval(-TimeInterval(max(1, days)) * 86_400)
+        let iso = ISO8601DateFormatter()
+        var total: Int64 = 0
+        var names: [String] = []
+        for value in json.values.prefix(200) {
+            guard let runtime = value as? [String: Any], runtime["deletable"] as? Bool == true,
+                  let used = (runtime["lastUsedAt"] as? String).flatMap(iso.date(from:)), used < cutoff else { continue }
+            let size = (runtime["sizeBytes"] as? NSNumber)?.int64Value ?? 0
+            total += min(max(0, size), 1 << 40)
+            names.append(label(runtime))
+        }
+        let detail = names.isEmpty ? nil : Bounded.string(names.sorted().joined(separator: ", "), 200)
+        return ParsedOutput(bytes: total, detail: detail)
+    }
+
+    /// "iOS 26.5" from `com.apple.CoreSimulator.SimRuntime.iOS-26-5` and `version`. Tool output: escaped, bounded.
+    static func label(_ runtime: [String: Any]) -> String {
+        let identifier = runtime["runtimeIdentifier"] as? String ?? ""
+        let platform = identifier.split(separator: ".").last.map { String($0.split(separator: "-").first ?? "") } ?? ""
+        let version = runtime["version"] as? String ?? "?"
+        return Bounded.string(DisplayText.escaped(platform.isEmpty ? version : "\(platform) \(version)"), 40)
     }
 }

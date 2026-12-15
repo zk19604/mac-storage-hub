@@ -39,7 +39,16 @@ public actor Cleaner {
     // MARK: - Plan
 
     /// Builds the exact list of actions. Nothing here changes the disk.
-    public static func canClean(_ target: CleanupTarget, runner: ProcessRunner) -> Bool { false }
+    /// Whether a clean of this target can do anything. The app only lets the user select (and only counts)
+    /// targets for which this is true, so the selected size matches what the preview will actually clean.
+    public static func canClean(_ target: CleanupTarget, runner: ProcessRunner) -> Bool {
+        guard target.risk != .manual else { return false }
+        switch target.cleanAction {
+        case .none, .custom: return false
+        case .deletePaths: return true
+        case .command(let spec, let fallbackDeletes): return fallbackDeletes || runner.cleanupUnavailableReason(for: spec) == nil
+        }
+    }
 
     public func makePlan(targets: [CleanupTarget], scans: [String: TargetScan], artifacts: [ProjectArtifact],
                          selection: CleanSelection, policy: DeletionPolicy) -> CleanPlan {
@@ -94,7 +103,15 @@ public actor Cleaner {
         case .command(let spec, let fallbackDeletes):
             let fallback = fallbackDeletes ? scan.resolvedPaths : []
             let unsafePath = scan.resolvedPaths.first { (try? safety.validate($0.appendingPathComponent(".storagehub-probe"))) == nil }
-            let refusal = unsafePath.map { reason(for: $0.appendingPathComponent(".storagehub-probe")) } ?? runner.cleanupUnavailableReason
+            let toolRefusal = runner.cleanupUnavailableReason(for: spec)
+            // The tool may not run, but the registry names the cache folder itself: plan that folder's contents
+            // for the Trash like any other cache, so the preview lists every path and size it will touch.
+            if unsafePath == nil, toolRefusal != nil, fallbackDeletes, !scan.resolvedPaths.isEmpty {
+                return scan.resolvedPaths.flatMap {
+                    contentsItems(target: target, root: $0, method: defaultMethod, warnings: warnings)
+                }
+            }
+            let refusal = unsafePath.map { reason(for: $0.appendingPathComponent(".storagehub-probe")) } ?? toolRefusal
             return [CleanPlanItem(
                 id: "\(target.id)|\(spec.display)", targetID: target.id, name: target.name, risk: target.risk,
                 action: .command(spec, fallbackPaths: fallback), method: .command, fallbackMethod: defaultMethod,
@@ -280,7 +297,13 @@ public actor Cleaner {
         case .removePath(let url), .removeContents(let url, _): path = url
         case .command: return false
         }
-        guard case .deletePaths(let scope, _) = target.cleanAction else { return false }
+        let scope: DeleteScope
+        switch target.cleanAction {
+        case .deletePaths(let s, _): scope = s
+        // The planner's fallback for a refused tool: the registry folder's contents, nothing else.
+        case .command(let spec, true) where runner.cleanupUnavailableReason(for: spec) != nil: scope = .contents
+        default: return false
+        }
         return roots.contains { root in
             if scope == .itself { return root.standardizedFileURL.path == path.standardizedFileURL.path }
             return root.standardizedFileURL.path == path.standardizedFileURL.path ||

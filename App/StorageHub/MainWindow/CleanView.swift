@@ -1,3 +1,4 @@
+import AppKit
 import StorageHubCore
 import SwiftUI
 
@@ -156,8 +157,20 @@ private struct TargetRow: View {
                 if let note = note(for: scan) {
                     Text(verbatim: DisplayText.escaped(note)).font(Theme.body(11)).foregroundStyle(Theme.graphite)
                 }
+                if let command = model.manualCommand(for: target), scan?.state == .ok, (scan?.bytes ?? 0) > 0 {
+                    // Measured but not cleanable from here: say how, rather than letting it inflate "selected".
+                    Text(verbatim: "not cleaned by StorageHub · run `\(command)` in Terminal")
+                        .font(Theme.mono(10)).foregroundStyle(Theme.graphite).textSelection(.enabled)
+                }
             }
             Spacer()
+            if let command = model.manualCommand(for: target), scan?.state == .ok, (scan?.bytes ?? 0) > 0 {
+                Button("Copy command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                }
+                .buttonStyle(.sheet(.quiet))
+            }
             if target.risk == .manual, let path = scan?.resolvedPaths.first {
                 Button("Reveal") { model.reveal(path) }.buttonStyle(.sheet(.quiet))
             }

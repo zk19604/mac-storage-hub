@@ -26,7 +26,13 @@ extension TargetRegistry {
                     CommandSpec("xcrun", ["simctl", "list", "devices", "unavailable", "-j"]),
                     parser: .simctlUnavailableDevices(devicesRoot: dev.appendingPathComponent("CoreSimulator/Devices")),
                     fallbackPaths: []),
-                cleanAction: .command(CommandSpec("xcrun", ["simctl", "delete", "unavailable"]), fallbackDeletesPaths: false)),
+                cleanAction: .command(ToolCleanupPolicy.deleteUnavailableSimulators, fallbackDeletesPaths: false)),
+            CleanupTarget(
+                id: "simulator_runtimes_unused", name: "Simulator runtimes not used in 30 days", category: .xcode, risk: .review,
+                explanation: "Downloaded iOS, watchOS and tvOS simulator runtimes you haven't used for 30 days (`xcrun simctl runtime delete --notUsedSinceDays 30`). Xcode downloads one again from Settings › Components when you need it.",
+                detection: .command(CommandSpec("xcrun", ["simctl", "runtime", "list", "-j"]),
+                                    parser: .simctlRuntimes(unusedForDays: 30), fallbackPaths: []),
+                cleanAction: .command(ToolCleanupPolicy.deleteUnusedRuntimes, fallbackDeletesPaths: false), runningGuard: "Simulator"),
             CleanupTarget(
                 id: "xcode_simulator_caches", name: "Simulator caches", category: .xcode, risk: .safe,
                 explanation: "Caches kept by the iOS Simulator. Rebuilt on demand.",

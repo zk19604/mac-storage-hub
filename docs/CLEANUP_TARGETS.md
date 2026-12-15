@@ -74,3 +74,19 @@ Specification of the target registry. Targets are data. IDs are a stable contrac
 
 ## Phase 1.5 safety restriction
 Live tool-backed cleanup is disabled because tool configuration cannot be bound to the preview's path allowlist (ADR 029). Such targets still measure and show a blocked preview; no prune, cache-purge or simctl-delete command executes. Filesystem targets remain available through descriptor-relative validation and removal. Dynamic Library cache exclusions compare case-insensitively and reject control/bidi names. Env overrides never bypass PathSafety; user-data subtrees remain protected even when a tool or environment points there.
+
+## Tool fallback and space-hog targets (ADR 048)
+Tool-run cleanup stays off (ADR 029) with two exact exceptions in `ToolCleanupPolicy.boundCommands`: `xcrun simctl delete unavailable` and `xcrun simctl runtime delete --notUsedSinceDays 30`. Both act only on storage Apple's tool manages, take no arguments from tool output, and select with the rule the preview measured.
+
+When a tool may not run but the target allows a fallback (`npm_cache`, `yarn_cache`, `pip_cache`, `uv_cache`, and now `homebrew_cleanup`), the plan moves the **contents of the registry's own cache folder** to the Trash, listed path by path in the preview, instead of showing a blocked command. Targets that can neither run their tool nor fall back (`pnpm_store`, `docker_*`, `go_*`) can't be selected, aren't counted in "selected", and show the command to run by hand.
+
+| ID | Tier | Paths | Action |
+|---|---|---|---|
+| `huggingface_hub` | review | `$HF_HUB_CACHE`, else `$HF_HOME/hub`, else `~/.cache/huggingface/hub` | Trash contents. Never the parent (it holds `token`, `stored_tokens`) |
+| `chrome_on_device_model` | review | `~/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel` | Trash folder; warns if Chrome runs |
+| `vscode_caches`, `cursor_caches` | safe | `Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `logs` under the editor's Application Support folder | Trash each; never `User`, `Backups`, extensions |
+| `aerial_wallpapers` | review | `~/Library/Application Support/com.apple.wallpaper/aerials/videos` | Trash contents |
+| `simulator_runtimes_unused` | review | `xcrun simctl runtime list -j`: deletable runtimes last used over 30 days ago | `xcrun simctl runtime delete --notUsedSinceDays 30` |
+| `downloads_installers` | review | `.dmg`, `.pkg`, `.mpkg`, `.xip` files and `.app` bundles at the top of `~/Downloads` (no links, no hidden) | Trash each. Built at scan time, only with Full Disk Access or after "Search them too" |
+
+Not added: Chrome profiles (only Chrome can remove one safely), Docker's disk image (shrinks only through Docker), `.nvm` versions and AI tool folders (`.claude`, `.codex`, `.cursor`), which hold settings and history.

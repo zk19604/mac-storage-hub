@@ -10,6 +10,16 @@ extension TargetRegistry {
                 cleanAction: .deletePaths(.contents, forcePermanent: true),
                 requiresFullDiskAccess: true),
             CleanupTarget(
+                id: "chrome_on_device_model", name: "Chrome on-device AI model", category: .system, risk: .review,
+                explanation: "The Gemini Nano model Chrome downloads for its built-in AI features. Chrome downloads it again unless you turn off on-device AI in Chrome Settings › System. Quit Chrome first.",
+                detection: .paths([c.path("Library/Application Support/Google/Chrome/OptGuideOnDeviceModel")]),
+                cleanAction: .deletePaths(.itself), runningGuard: "Google Chrome"),
+            CleanupTarget(
+                id: "aerial_wallpapers", name: "Downloaded aerial wallpapers", category: .system, risk: .review,
+                explanation: "Video wallpapers and screen savers macOS downloaded. The one you use downloads again when shown.",
+                detection: .paths([c.path("Library/Application Support/com.apple.wallpaper/aerials/videos")]),
+                cleanAction: .deletePaths(.contents)),
+            CleanupTarget(
                 id: "tm_local_snapshots", name: "Time Machine local snapshots", category: .system, risk: .manual,
                 explanation: "Local snapshots macOS keeps and removes on its own when space is needed. Not deleted by this app.",
                 detection: .command(CommandSpec("tmutil", ["listlocalsnapshots", "/"]), parser: .localSnapshots, fallbackPaths: []),
@@ -49,7 +59,27 @@ extension TargetRegistry {
         }
     }
 
-    public static func downloadsTargets(context: Context, fs: FileSystem) -> [CleanupTarget] { [] }
+    static let installerSuffixes = [".dmg", ".pkg", ".mpkg", ".xip"]
+
+    /// Installers and app bundles sitting in ~/Downloads, built at scan time. Downloads is privacy-protected:
+    /// the app only calls this with Full Disk Access or after the user chose to include protected folders.
+    /// Review tier, so nothing here is ever pre-selected; each file is listed in the preview.
+    public static func downloadsTargets(context: Context, fs: FileSystem) -> [CleanupTarget] {
+        let root = context.path("Downloads")
+        guard !fs.isSymlink(root), let entries = try? fs.listDirectory(root) else { return [] }
+        let found = entries.prefix(10_000).filter { entry in
+            let name = entry.name.lowercased()
+            guard !entry.isSymlink, !name.hasPrefix(".") else { return false }
+            if entry.isDirectory { return name.hasSuffix(".app") }
+            return installerSuffixes.contains(where: name.hasSuffix)
+        }
+        guard !found.isEmpty else { return [] }
+        return [CleanupTarget(
+            id: "downloads_installers", name: "Installers in Downloads", category: .system, risk: .review,
+            explanation: "Disk images, installer packages and apps left in Downloads after installing. Check you no longer need them; they go to the Trash.",
+            detection: .paths(found.map(\.url).sorted { $0.path < $1.path }),
+            cleanAction: .deletePaths(.itself))]
+    }
 
     /// Folders covered by dedicated targets (so they aren't counted twice) or owned by StorageHub.
     static let libraryCacheExclusions: Set<String> = [

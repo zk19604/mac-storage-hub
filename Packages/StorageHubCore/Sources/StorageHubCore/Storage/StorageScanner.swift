@@ -100,7 +100,7 @@ public actor StorageScanner {
             let result = await memo.result(for: spec)
             switch result.status {
             case .exited(0):
-                guard let parsed = parser.parse(result.stdout) else {
+                guard let parsed = parser.parse(result.stdout, now: now) else {
                     if !fallback.isEmpty { return scan(fallback) }
                     return TargetScan(id: target.id, state: .failed("Unexpected output from \(spec.executable)"), scannedAt: now)
                 }

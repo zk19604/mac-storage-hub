@@ -45,10 +45,18 @@ public protocol ProcessRunner: Sendable {
     /// Cleanup is a separate capability: live adapters must constrain tool-owned deletion.
     func runCleanup(_ spec: CommandSpec) async -> CommandResult
     var cleanupUnavailableReason: String? { get }
+    /// Why this particular cleanup command may not run, or nil if it may.
+    func cleanupUnavailableReason(for spec: CommandSpec) -> String?
 }
 
+/// Tool-run cleanup is off by default: a tool's own configuration (npm's cache setting, say) can point it at
+/// something other than the folder the preview showed. These commands are the exceptions. Each acts only on
+/// storage Apple's tool manages itself, takes no paths or identifiers from tool output, and selects with the same
+/// rule the preview measured (unavailable devices; runtimes unused for 30 days).
 public enum ToolCleanupPolicy {
-    public static let boundCommands: Set<CommandSpec> = []
+    public static let deleteUnavailableSimulators = CommandSpec("xcrun", ["simctl", "delete", "unavailable"])
+    public static let deleteUnusedRuntimes = CommandSpec("xcrun", ["simctl", "runtime", "delete", "--notUsedSinceDays", "30"], timeout: 900)
+    public static let boundCommands: Set<CommandSpec> = [deleteUnavailableSimulators, deleteUnusedRuntimes]
 }
 
 extension ProcessRunner {
@@ -87,8 +95,13 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
         "Tool cleanup is disabled: its configuration cannot be bound to the previewed paths."
     }
 
+    public func cleanupUnavailableReason(for spec: CommandSpec) -> String? {
+        ToolCleanupPolicy.boundCommands.contains(spec) ? nil : cleanupUnavailableReason
+    }
+
     public func runCleanup(_ spec: CommandSpec) async -> CommandResult {
-        CommandResult(status: .failedToLaunch(cleanupUnavailableReason ?? "Tool cleanup is disabled"))
+        if let reason = cleanupUnavailableReason(for: spec) { return CommandResult(status: .failedToLaunch(reason)) }
+        return await run(spec)
     }
 
     public func run(_ spec: CommandSpec) async -> CommandResult {

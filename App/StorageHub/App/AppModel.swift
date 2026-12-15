@@ -13,6 +13,10 @@ private final class TargetBox: @unchecked Sendable {
     private let lock = NSLock()
     private var targets: [String: CleanupTarget] = [:]
     private var roots: [URL] = []
+    private var downloads = false
+    /// Downloads is privacy-protected: list it only with Full Disk Access or once the user opted in.
+    func setIncludeDownloads(_ on: Bool) { lock.withLock { downloads = on } }
+    func includeDownloads() -> Bool { lock.withLock { downloads } }
     func setRoots(_ list: [String]) { lock.withLock { roots = list.map { URL(fileURLWithPath: $0) } } }
     func getRoots() -> [URL] { lock.withLock { roots } }
     func set(_ list: [CleanupTarget]) { lock.withLock { targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) } }
@@ -77,6 +81,7 @@ final class AppModel {
     @ObservationIgnored private let targetBox = TargetBox()
     @ObservationIgnored private let scanner: StorageScanner
     @ObservationIgnored private let artifactScanner: ProjectArtifactScanner
+    @ObservationIgnored private let runner: ProcessRunner
     @ObservationIgnored private let cleaner: Cleaner
     @ObservationIgnored private let log: CleanLog
     @ObservationIgnored private let cache: ScanCacheStore
@@ -92,6 +97,7 @@ final class AppModel {
         health = HealthModel(settings: settings, paths: AppPaths.standard())
         updates = UpdateModel(settings: settings)
         let runner = LocalProcessRunner()
+        self.runner = runner
         let scanner = StorageScanner(fs: fs, runner: runner)
         let box = targetBox
         self.scanner = scanner
@@ -101,8 +107,7 @@ final class AppModel {
         cleaner = Cleaner(
             fs: fs, runner: runner, safety: PathSafety(home: home, fs: fs), log: log, disk: disk, running: running,
             registry: { [home = home, fs = fs, running = running] in
-                TargetRegistry.staticTargets(.init(home: home)) + TargetRegistry.libraryCacheTargets(
-                    context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+                Self.liveTargets(home: home, fs: fs, running: running, includeDownloads: box.includeDownloads())
             }, projectRoots: { box.getRoots() }, remeasure: { id in
                 guard let target = box.get(id) else { return nil }
                 return await scanner.measure(target).bytes
@@ -134,10 +139,23 @@ final class AppModel {
     func scan(for target: CleanupTarget) -> TargetScan? { scans[target.id] }
 
     /// Targets that can be selected: measured, cleanable, something to reclaim.
+    /// Only what a clean can actually remove is selectable, so "selected" always equals what the preview cleans.
     func isSelectable(_ target: CleanupTarget) -> Bool {
-        guard target.risk != .manual, let scan = scans[target.id], scan.state == .ok, scan.bytes > 0 else { return false }
-        if case .none = target.cleanAction { return false }
-        return true
+        guard let scan = scans[target.id], scan.state == .ok, scan.bytes > 0 else { return false }
+        return Cleaner.canClean(target, runner: runner)
+    }
+
+    /// For a target the app measures but can't clean itself: the command to run by hand.
+    func manualCommand(for target: CleanupTarget) -> String? {
+        guard target.risk != .manual, case .command(let spec, _) = target.cleanAction,
+              !Cleaner.canClean(target, runner: runner) else { return nil }
+        return spec.display
+    }
+
+    nonisolated static func liveTargets(home: URL, fs: FileSystem, running: RunningApps, includeDownloads: Bool) -> [CleanupTarget] {
+        TargetRegistry.staticTargets(.init(home: home))
+            + TargetRegistry.libraryCacheTargets(context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+            + (includeDownloads ? TargetRegistry.downloadsTargets(context: .init(home: home), fs: fs) : [])
     }
 
     var safeReclaimableBytes: Int64 {
@@ -253,11 +271,17 @@ final class AppModel {
     // MARK: - Startup
 
     private func loadCachedState() async {
+        refreshFDA()
+        // Rebuild the live registry first. With only the static targets, per-app caches and Downloads installers
+        // from the cached scan stayed hidden until a rescan, so "selected" changed between launches.
+        targetBox.setIncludeDownloads(fdaStatus == .granted || settings.searchProtectedFolders)
+        let live = Self.liveTargets(home: home, fs: fs, running: running, includeDownloads: targetBox.includeDownloads())
+        targets = live
+        targetBox.set(live)
         if let snapshot = await cache.load() {
             apply(snapshot.targets, snapshot.artifacts, date: snapshot.date, preselect: true)
         }
         await reloadHistory()
-        refreshFDA()
     }
 
     func presentOnboardingIfNeeded() {
@@ -284,9 +308,8 @@ final class AppModel {
         running.refresh()
         refreshFDA()
 
-        let dynamic = TargetRegistry.libraryCacheTargets(
-            context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
-        let all = TargetRegistry.staticTargets() + dynamic
+        targetBox.setIncludeDownloads(fdaStatus == .granted || settings.searchProtectedFolders)
+        let all = Self.liveTargets(home: home, fs: fs, running: running, includeDownloads: targetBox.includeDownloads())
         targetBox.set(all)
 
         let scanResults = await scanner.scan(all) { [weak self] progress in
@@ -364,8 +387,7 @@ final class AppModel {
         running.refresh()
         targetBox.setRoots(settings.projectRoots)
         // Rebuild from live registry and rediscover selected artifacts; cached paths are never authority.
-        let liveTargets = TargetRegistry.staticTargets() + TargetRegistry.libraryCacheTargets(
-            context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+        let liveTargets = Self.liveTargets(home: home, fs: fs, running: running, includeDownloads: targetBox.includeDownloads())
         targets = liveTargets
         targetBox.set(liveTargets)
         let fresh = await scanner.scan(liveTargets.filter { targetIDs.contains($0.id) })
