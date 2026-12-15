@@ -101,7 +101,7 @@ struct SimulatorRuntimeParserTests {
 
     @Test func countsOnlyDeletableRuntimesUnusedForThirtyDays() throws {
         let parsed = try #require(OutputParser.simctlRuntimes(unusedForDays: 30).parse(json, now: now))
-        #expect(parsed.bytes == 8_494_282_293 + 2_000_000_000)
+        #expect(parsed.bytes == Int64(10_494_282_293))
         let detail = try #require(parsed.detail)
         #expect(detail.contains("iOS 26.5") && detail.contains("tvOS 17.2") && !detail.contains("18.0") && !detail.contains("watchOS"))
     }
