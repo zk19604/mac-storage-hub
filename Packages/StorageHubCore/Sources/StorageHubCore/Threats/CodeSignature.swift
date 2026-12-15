@@ -97,16 +97,24 @@ public actor CachedSignatureEvaluator: CodeSignatureEvaluator {
         }
     }
 
-    /// Runs blocking work on a utility thread; returns nil if it takes longer than `seconds`.
+    /// Runs blocking work on its own thread; returns nil if it takes longer than `seconds`.
     /// The work itself cannot be cancelled (Security.framework calls are synchronous) and finishes in the background.
     static func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @Sendable () -> T) async -> T? {
         let box = OnceBox<T?>()
         return await withCheckedContinuation { continuation in
             box.set(continuation)
-            DispatchQueue.global(qos: .utility).async { box.resume(work()) }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) { box.resume(nil) }
+            // A dedicated thread, not a GCD queue: GCD's shared pool is slow to grow while its threads are blocked
+            // in hung checks, so a quick check could wait past its timeout. `maxInFlight` bounds the threads.
+            let thread = Thread { box.resume(work()) }
+            thread.qualityOfService = .utility
+            thread.start()
+            timerQueue.asyncAfter(deadline: .now() + seconds) { box.resume(nil) }
         }
     }
+
+    /// Timeouts fire from their own queue: on the shared utility queue they could wait behind the very checks
+    /// that are hanging, since GCD is slow to add threads when its workers are blocked (few-core machines).
+    private static let timerQueue = DispatchQueue(label: "StorageHub.signature-timeout", qos: .userInitiated)
 
     public static let lstatStamp: @Sendable (String) -> FileStamp? = { path in
         var info = stat()
