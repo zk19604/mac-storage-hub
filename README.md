@@ -2,7 +2,7 @@
 
 **Free up disk space safely, see what's using your memory, and keep an eye on your Mac's health, all from the menu bar.**
 
-[mac-os-storage-hub.vercel.app](https://mac-os-storage-hub.vercel.app/) · [Download](https://github.com/zk19604/mac-storage-hub/releases/latest)
+[mac-os-storage-hub.vercel.app](https://mac-os-storage-hub.vercel.app/) · [Download](https://github.com/zk19604/mac-storage-hub/releases/latest/download/StorageHub.dmg)
 
 StorageHub is a native macOS menu bar app. It finds the caches, build folders and leftovers that quietly fill your disk, shows you exactly what it will remove before it touches anything, and moves it to the Trash so nothing is lost by mistake. It also tracks per-app memory and CPU, watches thermal state, flags unusual processes and startup items, and sends you a short weekly report. Light and dark appearance, styled after a printed technical sheet.
 

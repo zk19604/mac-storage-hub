@@ -16,7 +16,7 @@ git tag v0.2.0 && git push --tags
 
 ## Publishing (manual, no secrets in CI)
 1. Create a GitHub release for the tag.
-2. Upload `StorageHub-<version>.dmg` and `StorageHub-<version>.dmg.sha256`.
+2. Upload `StorageHub-<version>.dmg`, `StorageHub-<version>.dmg.sha256`, and a copy of the DMG named `StorageHub.dmg`. The landing page and README link to `releases/latest/download/StorageHub.dmg`, which only resolves if every release carries that exact name. Publish as a full release, not a draft or pre-release, or `latest` skips it.
 3. Paste the matching CHANGELOG section and the install steps from the README.
 
 The CI workflow (`.github/workflows/ci.yml`) only builds and tests; it holds no secrets and never publishes.
@@ -48,4 +48,4 @@ Manual re-download. The opt-in update check (Settings → Advanced, off by defau
 - [ ] `REQUIRE_CLEAN=1 scripts/build-dmg.sh` succeeded
 - [ ] Clean-account install test from the README alone (docs/QA.md)
 - [ ] FDA and login-item flows re-tested
-- [ ] DMG and checksum uploaded
+- [ ] DMG, checksum and the `StorageHub.dmg` copy uploaded; the landing page download link starts a download

@@ -3,10 +3,10 @@
 All notable changes. Versions follow semantic versioning; `scripts/bump-version.sh` adds a section here.
 
 ## Unreleased
+
+## 0.2.0 - 2026-12-25
 ### Added
 - Projects page finds your projects automatically (Node, Rust, Python, Swift/Xcode, Go, Ruby, Java, PHP, Deno, CocoaPods, Git), shows the ones already tracked with their reclaimable build output, and lets you add the others one by one or all at once.
-
-### Added
 - Cleanup for Hugging Face models, Chrome's on-device AI model, VS Code and Cursor caches, downloaded aerial wallpapers, simulator runtimes unused for 30 days, and installers left in Downloads.
 
 ### Fixed

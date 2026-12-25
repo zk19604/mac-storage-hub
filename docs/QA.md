@@ -6,7 +6,7 @@ Honest status: **verified** means it was run and observed on this development Ma
 |---|---|---|---|
 | Build | Core tests (370), app type-check, script tests (34) | verified | `scripts/test-core.sh`, `scripts/typecheck-app.sh`, `tests/scripts/test-scripts.sh` |
 | Build | Debug build | verified | `xcodebuild -scheme StorageHub -configuration Debug build` |
-| Build | Release DMG, signature verified inside the DMG, SHA-256 | verified | `scripts/build-dmg.sh` → `dist/StorageHub-0.1.0.dmg` |
+| Build | Release DMG, signature verified inside the DMG, SHA-256 | verified | `scripts/build-dmg.sh` → `dist/StorageHub-<version>.dmg` |
 | Build | Universal (arm64 + x86_64) DMG | unverified | `UNIVERSAL=1 scripts/build-dmg.sh`, then `lipo -info dist/…/StorageHub.app/Contents/MacOS/StorageHub` |
 | Install | Second Mac / fresh account, from the README alone | unverified | Copy the DMG, follow README "Install" exactly; note every place the text was wrong |
 | Install | Gatekeeper "Open Anyway" flow on macOS 15 and 26 | unverified | As above; confirm right-click → Open does not bypass |
