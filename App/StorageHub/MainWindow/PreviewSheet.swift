@@ -36,7 +36,7 @@ struct PreviewSheet: View {
             .padding(16)
             Rule()
             if plan.items.isEmpty {
-                SheetEmptyState(title: "Nothing to clean", detail: "every selected item is already empty").padding(16)
+                SheetEmptyState(title: "Nothing to clean", detail: "every selected item is already empty or gone; rescan to update the list").padding(16)
                 Spacer()
             } else {
                 List {
@@ -178,7 +178,7 @@ private struct ResultsView: View {
                                 .font(.callout)
                             Spacer()
                             // Without Full Disk Access the app can't read ~/.Trash, so it can't preview emptying it.
-                            if model.fdaStatus == .granted {
+                            if !model.trashNeedsAccess {
                                 Button("Empty Trash…") { model.prepareEmptyTrash() }.buttonStyle(.sheetSecondary)
                             } else {
                                 Button("Grant access to empty it") { model.openFullDiskAccessSettings() }.buttonStyle(.sheetSecondary)

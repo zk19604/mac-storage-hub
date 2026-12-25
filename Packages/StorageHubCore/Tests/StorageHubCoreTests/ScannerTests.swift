@@ -47,6 +47,27 @@ struct SizeTests {
         #expect(size.bytes >= 8_000)
     }
 
+    @Test func entryBoundIsAPartialCountNotAPermissionError() throws {
+        let t = try TempDir()
+        for i in 0..<10 { try t.file("tree/f\(i).bin", bytes: 4_096) }
+        let size = SafeSizing.measure(t.path("tree"), entryBudget: 4)
+        #expect(size.truncated)
+        #expect(!size.hadPermissionErrors)
+        #expect(size.bytes > 0)
+        #expect(!fs.allocatedSize(of: t.path("tree")).truncated)
+    }
+
+    @Test func sparseFileCountsAllocatedBytesNotApparentSize() throws {
+        // Docker.raw is a 1 TB sparse file holding a few GB; the apparent size is meaningless.
+        let t = try TempDir()
+        let url = t.path("Docker.raw")
+        FileManager.default.createFile(atPath: url.path, contents: Data(repeating: 1, count: 8_192))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 10 * 1_073_741_824)
+        try handle.close()
+        #expect(fs.allocatedSize(of: url).bytes < 1_048_576)
+    }
+
     @Test func missingPathMeasuresZero() {
         #expect(fs.allocatedSize(of: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)")).bytes == 0)
     }
@@ -82,6 +103,42 @@ struct ScannerTests {
         #expect(results.allSatisfy { $0.state == .unavailable("Docker not running") })
         // All four docker targets share one `docker system df` call.
         #expect(runner.calls.count == 1)
+    }
+
+    @Test func hungDockerIsNotRunningButNotResponding() async {
+        let runner = FakeProcessRunner()
+        runner.set(TargetRegistry.dockerDF.display, CommandResult(status: .timedOut))
+        let scanner = StorageScanner(fs: LocalFileSystem(), runner: runner)
+        let results = await scanner.scan(TargetRegistry.dockerTargets(.init(home: URL(fileURLWithPath: "/x"), env: [:])))
+        #expect(results.allSatisfy { $0.state == .unavailable("Docker isn't responding") })
+    }
+
+    @Test func dockerQueryIsBoundedWellUnderAMinute() {
+        // A wedged Docker Desktop never answers `docker system df`; the scan must not wait long for it.
+        #expect(TargetRegistry.dockerDF.timeout <= 20)
+    }
+
+    @Test func hungToolDoesNotHoldUpFolderTargets() async throws {
+        let t = try TempDir()
+        try t.file("cache/x.bin", bytes: 4_096)
+        let runner = GatedRunner()
+        let scanner = StorageScanner(fs: LocalFileSystem(), runner: runner, home: t.url, maxConcurrent: 2)
+        let targets = TargetRegistry.dockerTargets(.init(home: t.url, env: [:])) + [target("folder", .paths([t.path("cache")]))]
+        let (folderDone, signal) = AsyncStream.makeStream(of: Void.self)
+        let scan = Task {
+            await scanner.scan(targets) { progress in if progress.lastFinished == "folder" { signal.yield() } }
+        }
+        let measuredWhileToolHung = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { for await _ in folderDone { return true }; return false }
+            group.addTask { try? await Task.sleep(for: .seconds(3)); return false }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        runner.release()
+        let results = await scan.value
+        #expect(measuredWhileToolHung)
+        #expect(results.count == targets.count)
     }
 
     @Test func dockerReclaimableSizesComeFromTheTool() async {
@@ -191,5 +248,33 @@ struct ScannerTests {
         task.cancel()
         let results = await task.value
         #expect(results.count < targets.count)
+    }
+}
+
+/// Every command blocks until `release()`, like a wedged daemon.
+final class GatedRunner: ProcessRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func release() {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            released = true
+            defer { waiters = [] }
+            return waiters
+        }
+        pending.forEach { $0.resume() }
+    }
+
+    func run(_ spec: CommandSpec) async -> CommandResult {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock { () -> Bool in
+                if released { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+        return CommandResult(status: .timedOut)
     }
 }

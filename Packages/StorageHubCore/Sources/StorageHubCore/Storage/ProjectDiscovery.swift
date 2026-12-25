@@ -182,7 +182,7 @@ public actor ProjectDiscovery {
                 guard visited.insert(ProjectDiscovery.key(directory)).inserted else { continue }
                 if visited.count > config.maxDirectories { result.truncated = true; return }
                 guard let entries = try? fs.listDirectory(directory) else { continue }
-                let names = Set(entries.prefix(5_000).map(\.name))
+                let names = Set(entries.map(\.name))
                 let atHome = isHome && depth == 0
                 if !atHome {
                     let kinds = ProjectKind.kinds(forTopLevel: names)
@@ -193,7 +193,7 @@ public actor ProjectDiscovery {
                     }
                 }
                 guard depth + 1 < depthLimit else { continue }
-                for entry in entries.prefix(5_000) where entry.isDirectory && !entry.isSymlink {
+                for entry in entries.prefix(50_000) where entry.isDirectory && !entry.isSymlink {
                     let name = entry.name
                     if name.hasPrefix(".") || ProjectDiscovery.skippedAnywhere.contains(name)
                         || ProjectDiscovery.bundleSuffixes.contains(where: name.hasSuffix) { continue }

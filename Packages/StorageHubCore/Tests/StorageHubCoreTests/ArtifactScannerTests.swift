@@ -32,6 +32,16 @@ struct ArtifactScannerTests {
         #expect(found[0].bytes >= 15_000)   // sizes still include the nested content
     }
 
+    @Test func overlappingRootsReportEachArtifactOnce() async throws {
+        // "Add all" can add a parent folder while one of its projects is already tracked.
+        let t = try TempDir()
+        try t.file("work/app/package.json", modified: daysAgo(1))
+        try t.file("work/app/node_modules/pkg/index.js", bytes: 5_000)
+        let found = await scanner().scan(ArtifactScanConfig(roots: [t.path("work/app"), t.path("work"), t.path("work/")]))
+        #expect(found.count == 1)
+        #expect(Set(found.map(\.id)).count == found.count)
+    }
+
     @Test func buildAndDistNeedPackageJsonSibling() async throws {
         let t = try TempDir()
         try t.file("js/package.json")
@@ -152,5 +162,29 @@ struct ArtifactScannerTests {
         try t.dir("Code")
         let roots = ArtifactScanConfig.defaultRoots(home: t.url, fs: LocalFileSystem())
         #expect(roots.map(\.lastPathComponent) == ["Developer", "Code"])
+    }
+}
+
+extension ArtifactScannerTests {
+    @Test func bigProjectDoesNotHideItsNeighbours() async throws {
+        // One project with more than 10,000 source files used to use up the whole walk budget, so later projects
+        // under the same folder were silently never scanned.
+        let t = try TempDir()
+        // Several small projects around the big one, so whatever order the walk takes, some come after it.
+        for name in ["a-small", "m-small", "z-small"] {
+            try t.file("work/\(name)/package.json", modified: daysAgo(1))
+            try t.file("work/\(name)/node_modules/pkg/index.js", bytes: 5_000)
+        }
+        try t.file("work/big/package.json", modified: daysAgo(1))
+        for i in 0..<10_050 { try t.file("work/big/src/f\(i).js") }
+        let found = await scanner().scan(ArtifactScanConfig(roots: [t.path("work")]))
+        #expect(found.filter { $0.url.path.hasSuffix("-small/node_modules") }.count == 3)
+    }
+
+    @Test func wideFolderIsStillListed() throws {
+        let t = try TempDir()
+        let wide = try t.dir("wide")
+        for i in 0...10_000 { try t.dir("wide/d\(i)") }
+        #expect(try LocalFileSystem().listDirectory(wide).count == 10_001)
     }
 }

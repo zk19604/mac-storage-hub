@@ -50,8 +50,19 @@ public struct PathSafety: Sendable {
         try validate(path: url.path)
     }
 
+    /// For project build folders only. Same checks as `validate`, plus one exception: inside Desktop, Documents and
+    /// Downloads a recognised build folder (`node_modules`, `.next`, ...) is allowed when it sits within one of
+    /// `projectRoots`. The caller still has to confirm the folder really is that kind of artifact.
+    func validateBuildFolder(_ url: URL, projectRoots: [URL]) throws -> URL {
+        try validate(path: url.path, projectRoots: projectRoots)
+    }
+
     /// Returns the canonical (symlink-resolved) URL when the path is safe to delete.
     public func validate(path: String) throws -> URL {
+        try validate(path: path, projectRoots: [])
+    }
+
+    private func validate(path: String, projectRoots: [URL]) throws -> URL {
         if path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PathSafetyError.emptyPath }
         guard path.hasPrefix("/") else { throw PathSafetyError.relativePath }
         guard !path.utf8.contains(0), path.utf8.count < 4096,
@@ -83,7 +94,7 @@ public struct PathSafety: Sendable {
         }
 
         if root == homeComponents {
-            try checkHomeRules(Array(resolvedParts.dropFirst(root.count)))
+            try checkHomeRules(Array(resolvedParts.dropFirst(root.count)), projectRoots: projectRoots)
         } else if resolvedParts.count == root.count {
             throw PathSafetyError.protectedLocation("an allowlisted root itself")
         }
@@ -97,7 +108,7 @@ public struct PathSafety: Sendable {
         }
     }
 
-    private func checkHomeRules(_ relative: [String]) throws {
+    private func checkHomeRules(_ relative: [String], projectRoots: [URL]) throws {
         if relative.isEmpty { throw PathSafetyError.protectedLocation("the home folder") }
         // Every top-level folder (Documents, Desktop, Library, .ssh, ...) is off limits as a whole.
         if relative.count == 1 { throw PathSafetyError.protectedLocation("~/\(relative[0])") }
@@ -106,6 +117,8 @@ public struct PathSafety: Sendable {
         // target). Anything nested, hidden or of another type in Downloads stays protected.
         if relative.count == 2, relative[0].caseInsensitiveCompare("Downloads") == .orderedSame,
            Self.isDownloadedInstaller(relative[1]) { return }
+
+        if isProjectBuildFolder(relative, projectRoots: projectRoots) { return }
 
         if ["Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", ".ssh", ".gnupg"].contains(where: {
             relative[0].caseInsensitiveCompare($0) == .orderedSame
@@ -120,6 +133,20 @@ public struct PathSafety: Sendable {
                     throw PathSafetyError.protectedLocation("~/Library/\(subtree)")
                 }
             }
+        }
+    }
+
+    /// Needs a project folder in between: ~/Desktop/node_modules stays protected, ~/Desktop/app/node_modules doesn't.
+    private func isProjectBuildFolder(_ relative: [String], projectRoots: [URL]) -> Bool {
+        guard relative.count >= 3, let leaf = relative.last, ArtifactKind.folderNames.contains(leaf),
+              ["Desktop", "Documents", "Downloads"].contains(where: { relative[0].caseInsensitiveCompare($0) == .orderedSame })
+        else { return false }
+        let full = homeComponents + relative
+        return projectRoots.contains { root in
+            guard !fs.isSymlink(root) else { return false }
+            let parts = Self.components(fs.resolvingSymlinks(root.standardizedFileURL).path)
+            return parts.count > homeComponents.count && full.count > parts.count
+                && zip(parts, full).allSatisfy { $0.caseInsensitiveCompare($1) == .orderedSame }
         }
     }
 

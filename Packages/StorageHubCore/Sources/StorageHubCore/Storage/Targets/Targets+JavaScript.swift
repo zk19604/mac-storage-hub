@@ -11,6 +11,11 @@ extension TargetRegistry {
                 detection: .paths([npmHome.appendingPathComponent("_cacache")]),
                 cleanAction: .command(CommandSpec("npm", ["cache", "clean", "--force"]), fallbackDeletesPaths: true)),
             CleanupTarget(
+                id: "npx_cache", name: "npx package cache", category: .javascript, risk: .safe,
+                explanation: "Packages `npx` downloaded to run one-off commands. Downloaded again the next time you run them.",
+                detection: .paths([npmHome.appendingPathComponent("_npx")]),
+                cleanAction: .deletePaths(.contents)),
+            CleanupTarget(
                 id: "pnpm_store", name: "pnpm store", category: .javascript, risk: .safe,
                 explanation: "Shared package store. Cleaning runs `pnpm store prune`, which removes only packages no project references, so it may free less than shown.",
                 detection: .command(CommandSpec("pnpm", ["store", "path"]), parser: .firstLinePath,

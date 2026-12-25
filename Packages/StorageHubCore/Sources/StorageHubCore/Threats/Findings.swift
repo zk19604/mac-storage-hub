@@ -124,7 +124,7 @@ public enum PathClassifier {
         let scalars = Array(component.unicodeScalars)
         guard scalars.count >= 8, scalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "-" }) else { return false }
         let hex = CharacterSet(charactersIn: "0123456789abcdefABCDEF-")
-        if scalars.count >= 12, scalars.allSatisfy(hex.contains), scalars.contains(where: { CharacterSet.decimalDigits.contains($0) }) {
+        if scalars.count >= 12, scalars.allSatisfy({ hex.contains($0) }), scalars.contains(where: { CharacterSet.decimalDigits.contains($0) }) {
             return true
         }
         let letters = scalars.filter { CharacterSet.letters.contains($0) }

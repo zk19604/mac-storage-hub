@@ -83,10 +83,15 @@ When a tool may not run but the target allows a fallback (`npm_cache`, `yarn_cac
 | ID | Tier | Paths | Action |
 |---|---|---|---|
 | `huggingface_hub` | review | `$HF_HUB_CACHE`, else `$HF_HOME/hub`, else `~/.cache/huggingface/hub` | Trash contents. Never the parent (it holds `token`, `stored_tokens`) |
-| `chrome_on_device_model` | review | `~/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel` | Trash folder; warns if Chrome runs |
+| `chrome_on_device_model` | review | `OptGuideOnDeviceModel`, `OptGuideOnDeviceClassifierModel`, `optimization_guide_model_store` under `~/Library/Application Support/Google/Chrome` | Trash each; warns if Chrome runs |
+| `chrome_components` | review | `component_crx_cache`, `screen_ai`, `SODALanguagePacks`, `WasmTtsEngine` under the same folder | Trash each; warns if Chrome runs |
+| `chrome_profile_caches` | review | `Service Worker/CacheStorage`, `Code Cache`, `GPUCache`, `DawnGraphiteCache`, `DawnWebGPUCache` in every `Default`, `Profile N` and `Guest Profile` folder. Built at scan time | Trash each; warns if Chrome runs. Never History, cookies, IndexedDB, extensions |
+| `npx_cache` | safe | `~/.npm/_npx` (or `$NPM_CONFIG_CACHE/_npx`) | Trash contents |
+| `docker_disk_image` | manual | `~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw`, allocated size (it is sparse) | Report only. Built only with Full Disk Access or after "Search them too" |
+| `aerial_wallpaper_downloads` | review | `~/Library/Containers/com.apple.wallpaper.extension.aerials/Data/tmp` (abandoned `CFNetworkDownload_*.tmp`) | Trash contents. Same gate as `docker_disk_image` |
 | `vscode_caches`, `cursor_caches` | safe | `Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `logs` under the editor's Application Support folder | Trash each; never `User`, `Backups`, extensions |
 | `aerial_wallpapers` | review | `~/Library/Application Support/com.apple.wallpaper/aerials/videos` | Trash contents |
 | `simulator_runtimes_unused` | review | `xcrun simctl runtime list -j`: deletable runtimes last used over 30 days ago | `xcrun simctl runtime delete --notUsedSinceDays 30` |
 | `downloads_installers` | review | `.dmg`, `.pkg`, `.mpkg`, `.xip` files and `.app` bundles at the top of `~/Downloads` (no links, no hidden) | Trash each. Built at scan time, only with Full Disk Access or after "Search them too" |
 
-Not added: Chrome profiles (only Chrome can remove one safely), Docker's disk image (shrinks only through Docker), `.nvm` versions and AI tool folders (`.claude`, `.codex`, `.cursor`), which hold settings and history.
+Not added: Chrome profiles themselves (only Chrome can remove one safely; only their cache folders are listed), cleaning Docker's disk image (it shrinks only through Docker, so it is report-only), `.nvm` versions and AI tool folders (`.claude`, `.codex`, `.cursor`), which hold settings and history.

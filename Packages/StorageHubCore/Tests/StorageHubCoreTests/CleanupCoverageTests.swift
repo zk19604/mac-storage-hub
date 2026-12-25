@@ -159,8 +159,63 @@ struct SpaceHogTargetTests {
     }
 
     @Test func chromeModelAndWallpapersPaths() {
-        #expect(paths("chrome_on_device_model") == ["/Users/u/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel"])
+        let chrome = "/Users/u/Library/Application Support/Google/Chrome/"
+        // Current Chrome keeps its on-device models under these names; the old one alone matched nothing.
+        #expect(paths("chrome_on_device_model") == ["OptGuideOnDeviceModel", "OptGuideOnDeviceClassifierModel",
+                                                    "optimization_guide_model_store"].map { chrome + $0 })
+        #expect(Set(paths("chrome_components")) == Set(["component_crx_cache", "screen_ai", "SODALanguagePacks",
+                                                         "WasmTtsEngine"].map { chrome + $0 }))
+        #expect(targets.first { $0.id == "chrome_components" }?.runningGuard == "Google Chrome")
         #expect(paths("aerial_wallpapers") == ["/Users/u/Library/Application Support/com.apple.wallpaper/aerials/videos"])
+    }
+
+    @Test func npxCacheIsCoveredSeparatelyFromTheNpmCache() {
+        #expect(paths("npx_cache") == ["/Users/u/.npm/_npx"])
+        #expect(targets.first { $0.id == "npx_cache" }?.risk == .safe)
+    }
+
+    @Test func chromeProfileCachesCoverEveryProfileButNeverProfileData() throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        let chrome = "home/Library/Application Support/Google/Chrome/"
+        for profile in ["Default", "Profile 1", "Profile 22", "Guest Profile"] {
+            try t.file(chrome + profile + "/Service Worker/CacheStorage/abc/data", bytes: 10)
+            try t.file(chrome + profile + "/Code Cache/js/x", bytes: 10)
+            try t.file(chrome + profile + "/History", bytes: 10)
+        }
+        try t.file(chrome + "Profile 1/GPUCache/data_0", bytes: 10)
+        try t.dir(chrome + "Crashpad")
+        let target = try #require(TargetRegistry.chromeProfileCacheTargets(context: .init(home: home, env: [:]),
+                                                                           fs: LocalFileSystem()).first)
+        #expect(target.id == "chrome_profile_caches" && target.risk == .review && target.runningGuard == "Google Chrome")
+        guard case .paths(let urls) = target.detection else { Issue.record("expected paths"); return }
+        let relative = Set(urls.map { $0.path.replacingOccurrences(of: t.path(chrome).path + "/", with: "") })
+        #expect(relative.contains("Profile 22/Service Worker/CacheStorage"))
+        #expect(relative.contains("Profile 1/GPUCache"))
+        #expect(relative.contains("Default/Code Cache"))
+        #expect(relative.count == 9)
+        #expect(!relative.contains { $0.hasSuffix("History") || $0.hasPrefix("Crashpad") })
+    }
+
+    @Test func noChromeGivesNoProfileTarget() throws {
+        let t = try TempDir()
+        #expect(TargetRegistry.chromeProfileCacheTargets(context: .init(home: t.url, env: [:]), fs: LocalFileSystem()).isEmpty)
+    }
+
+    @Test func otherAppContainersAreReportedOnlyWhenAllowed() {
+        let ids = Dictionary(uniqueKeysWithValues: TargetRegistry.containerTargets(.init(home: home, env: [:])).map { ($0.id, $0) })
+        let disk = ids["docker_disk_image"]
+        #expect(disk?.risk == .manual)
+        if case .paths(let urls)? = disk?.detection {
+            #expect(urls.map(\.path) == ["/Users/u/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"])
+        } else { Issue.record("expected paths") }
+        let aerial = ids["aerial_wallpaper_downloads"]
+        #expect(aerial?.risk == .review)
+        if case .paths(let urls)? = aerial?.detection {
+            #expect(urls.map(\.path) == ["/Users/u/Library/Containers/com.apple.wallpaper.extension.aerials/Data/tmp"])
+        } else { Issue.record("expected paths") }
+        // Neither is in the always-on registry: listing another app's container can raise a macOS privacy prompt.
+        #expect(!targets.contains { ids[$0.id] != nil })
     }
 
     @Test func downloadsInstallersPickOnlyInstallersAndNeverFollowLinks() throws {

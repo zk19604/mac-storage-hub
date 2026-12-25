@@ -21,11 +21,15 @@ public struct SizeResult: Sendable, Equatable, Codable {
     public var fileCount: Int = 0
     /// True if any file or folder could not be read. Used to tell "empty" from "needs Full Disk Access".
     public var hadPermissionErrors = false
+    /// The walk stopped at its entry or depth bound, so `bytes` is a lower bound. Not a permission problem:
+    /// reporting it as one made big caches (Chrome's is 130k+ files) show "Needs Full Disk Access" and unselectable.
+    public var truncated = false
 
-    public init(bytes: Int64 = 0, fileCount: Int = 0, hadPermissionErrors: Bool = false) {
+    public init(bytes: Int64 = 0, fileCount: Int = 0, hadPermissionErrors: Bool = false, truncated: Bool = false) {
         self.bytes = bytes
         self.fileCount = fileCount
         self.hadPermissionErrors = hadPermissionErrors
+        self.truncated = truncated
     }
 }
 
@@ -53,10 +57,14 @@ public struct LocalFileSystem: FileSystem {
     public typealias TrashHandler = @Sendable (URL) throws -> URL?
 
     private let trashHandler: TrashHandler?
+    /// A wider folder fails closed instead of allocating without bound. 10,000 was far too low for real Macs:
+    /// ~/.Trash, Downloads and big caches pass it, and every caller treated the error as "skip this folder".
+    private let maxDirectoryEntries: Int
 
     /// `trashHandler` lets tests redirect "Trash" into a temp folder instead of the real ~/.Trash.
-    public init(trashHandler: TrashHandler? = nil) {
+    public init(trashHandler: TrashHandler? = nil, maxDirectoryEntries: Int = 250_000) {
         self.trashHandler = trashHandler
+        self.maxDirectoryEntries = max(1, maxDirectoryEntries)
     }
 
     private var fm: FileManager { .default }
@@ -95,7 +103,7 @@ public struct LocalFileSystem: FileSystem {
             }
             guard let childName else { throw POSIXError(.EILSEQ) }
             if childName == "." || childName == ".." { continue }
-            guard result.count < 10_000 else { throw POSIXError(.EFBIG) }
+            guard result.count < maxDirectoryEntries else { throw POSIXError(.EFBIG) }
             var info = stat()
             guard fstatat(fd, childName, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
             result.append(FSEntry(url: url.appendingPathComponent(childName),

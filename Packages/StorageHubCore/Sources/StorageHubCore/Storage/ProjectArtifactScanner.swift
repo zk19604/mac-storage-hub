@@ -19,6 +19,11 @@ public enum ArtifactKind: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// Every folder name `ProjectArtifactScanner.match` can return a kind for.
+    static let folderNames: Set<String> = [
+        "node_modules", ".next", ".turbo", ".nuxt", "__pycache__", "dist", "build", "target", "Pods", "venv", ".venv",
+    ]
+
     public var displayName: String {
         switch self {
         case .nodeModules: "node_modules"
@@ -118,7 +123,10 @@ public actor ProjectArtifactScanner {
                      onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async -> [ProjectArtifact] {
         let fs = self.fs
         var hits: [(URL, ArtifactKind, URL)] = []   // artifact, kind, root it was found under
-        for root in config.roots.prefix(64) where fs.isDirectory(root) {
+        // Roots can overlap (a parent added by "Add all" next to an already tracked project). Without this, the
+        // same folder was listed twice: double-counted totals and duplicate row IDs in the list.
+        var seen: Set<String> = []
+        for root in config.roots.prefix(600) where fs.isDirectory(root) {
             let canonical = fs.resolvingSymlinks(root).standardizedFileURL
             let folded = canonical.path.precomposedStringWithCanonicalMapping.lowercased()
             guard !["/", "/users", "/system", "/library", "/applications", "/usr", "/private", "/volumes",
@@ -126,6 +134,7 @@ public actor ProjectArtifactScanner {
                   !Self.hasLinkedComponent(root, fs: fs) else { continue }
             for (url, kind) in Self.discover(in: root, fs: fs, maxDepth: config.maxDepth) {
                 if hits.count >= 10_000 { break }
+                guard seen.insert(url.standardizedFileURL.path).inserted else { continue }
                 hits.append((url, kind, root))
             }
             if Task.isCancelled { return [] }
@@ -201,14 +210,16 @@ public actor ProjectArtifactScanner {
     static func discover(in root: URL, fs: FileSystem, maxDepth: Int) -> [(URL, ArtifactKind)] {
         var found: [(URL, ArtifactKind)] = []
         var stack: [(URL, Int)] = [(root, 0)]
+        // One budget per root. At 10,000 entries (source files included) a folder holding a few projects ran out
+        // part way and the rest were silently never scanned; matches are not descended, so this stays cheap.
         var visited = 0
-        var entryBudget = 10_000
+        var entryBudget = 2_000_000
         while let (directory, depth) = stack.popLast() {
-            if Task.isCancelled || visited >= 10_000 { break }
+            if Task.isCancelled || visited >= 200_000 { break }
             visited += 1
             guard let entries = try? fs.listDirectory(directory) else { continue }
             let siblings = Set(entries.map(\.name))
-            for entry in entries.prefix(10_000) {
+            for entry in entries {
                 if entryBudget == 0 || found.count >= 10_000 { return found }
                 entryBudget -= 1
                 guard entry.isDirectory && !entry.isSymlink else { continue }
@@ -218,7 +229,7 @@ public actor ProjectArtifactScanner {
                 }
                 // Other hidden folders (.git, .cache, .idea) are never project source.
                 if entry.name.hasPrefix(".") { continue }
-                if depth + 1 < min(32, max(0, maxDepth)), stack.count + visited < 10_000 { stack.append((entry.url, depth + 1)) }
+                if depth + 1 < min(32, max(0, maxDepth)), stack.count + visited < 200_000 { stack.append((entry.url, depth + 1)) }
             }
         }
         return found

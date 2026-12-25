@@ -157,6 +157,19 @@ extension HardeningTests {
         #expect(result.status == .timedOut)
     }
 
+    @Test func cancellingARunKillsTheCommandPromptly() async throws {
+        // Cancelling a scan must not wait out a hung `docker system df`.
+        let t = try TempDir()
+        let runner = LocalProcessRunner(home: t.url)
+        let started = Date()
+        let task = Task { await runner.run(CommandSpec("/bin/sleep", ["30"], timeout: 60)) }
+        try await Task.sleep(for: .milliseconds(300))
+        task.cancel()
+        let result = await task.value
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(result.status != .exited(0))
+    }
+
     @Test func processEnvironmentDoesNotInheritCacheOrLoaderSettings() async throws {
         let t = try TempDir()
         let result = await LocalProcessRunner(home: t.url).run(CommandSpec("/usr/bin/env"))
@@ -449,8 +462,9 @@ extension HardeningTests {
         let t = try TempDir()
         let wide = try t.dir("wide")
         for i in 0...10_000 { try t.dir("wide/d\(i)") }
-        #expect(throws: (any Error).self) { try LocalFileSystem().listDirectory(wide) }
-        let found = await ProjectArtifactScanner(fs: LocalFileSystem(), home: t.path("home")).scan(.init(roots: [wide, t.path("missing")]))
+        let narrow = LocalFileSystem(maxDirectoryEntries: 10_000)
+        #expect(throws: (any Error).self) { try narrow.listDirectory(wide) }
+        let found = await ProjectArtifactScanner(fs: narrow, home: t.path("home")).scan(.init(roots: [wide, t.path("missing")]))
         #expect(found.isEmpty)
     }
 

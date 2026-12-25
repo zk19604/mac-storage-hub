@@ -10,6 +10,7 @@ final class AppSettings {
     private enum Key {
         static let roots = "projectRoots"
         static let searchProtected = "searchProtectedFolders"
+        static let scanDiscovered = "scanDiscoveredProjects"
         static let staleDays = "staleDays"
         static let dryRun = "dryRun"
         static let safePermanent = "safeTierPermanent"
@@ -81,6 +82,9 @@ final class AppSettings {
     /// Project discovery also looks in Desktop, Documents and Downloads. Off until the user asks, because without
     /// Full Disk Access macOS asks for each of those folders.
     var searchProtectedFolders: Bool { didSet { defaults.set(searchProtectedFolders, forKey: Key.searchProtected) } }
+    /// The project scan also covers projects found by discovery, not only the folders added by hand. Without it,
+    /// projects outside ~/Developer, ~/Projects, ~/Code and ~/dev were never measured until the user added them.
+    var scanDiscoveredProjects: Bool { didSet { defaults.set(scanDiscoveredProjects, forKey: Key.scanDiscovered) } }
     var securityChecksEnabled: Bool { didSet { defaults.set(securityChecksEnabled, forKey: Key.securityChecks) } }
     var dismissedFindings: [String] { didSet { defaults.set(dismissedFindings, forKey: Key.dismissedFindings) } }
     var seenFindings: [String] { didSet { defaults.set(seenFindings, forKey: Key.seenFindings) } }
@@ -140,6 +144,7 @@ final class AppSettings {
         historyRetentionDays = Self.retentionOptions.contains(retention) ? retention : 400
         showTemperatures = defaults.bool(forKey: Key.temperatures)
         searchProtectedFolders = defaults.bool(forKey: Key.searchProtected)
+        scanDiscoveredProjects = defaults.object(forKey: Key.scanDiscovered) as? Bool ?? true
         securityChecksEnabled = defaults.object(forKey: Key.securityChecks) as? Bool ?? true
         dismissedFindings = Array((defaults.stringArray(forKey: Key.dismissedFindings) ?? []).suffix(2000))
         seenFindings = Array((defaults.stringArray(forKey: Key.seenFindings) ?? []).suffix(2000))

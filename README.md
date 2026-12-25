@@ -38,7 +38,7 @@ StorageHub is a native macOS menu bar app. It finds the caches, build folders an
 - Polls slowly while the popover is closed. Battery saver slows it further on battery or in Low Power Mode.
 
 ## Safety and privacy
-- **Preview first, Trash by default.** Nothing is removed without a preview of exact paths and sizes and your confirmation. Personal folders such as Documents, Desktop, Pictures, Mail and Keychains are always off limits. See [docs/SAFETY.md](docs/SAFETY.md).
+- **Preview first, Trash by default.** Nothing is removed without a preview of exact paths and sizes and your confirmation. Personal folders such as Documents, Desktop, Pictures, Mail and Keychains are off limits, except for rebuildable folders like `node_modules` inside your projects, and installers in Downloads. See [docs/SAFETY.md](docs/SAFETY.md).
 - **Docker volumes are never removed** unless you tick that volume yourself.
 - **No telemetry.** Everything stays on your Mac. The only network call is an optional update check against GitHub Releases, off by default.
 - **No admin rights.** StorageHub runs entirely as your user: no helper with root access, no password prompts.
@@ -48,7 +48,7 @@ StorageHub is a native macOS menu bar app. It finds the caches, build folders an
 2. Open the DMG and drag **StorageHub** onto **Applications**.
 3. Open StorageHub from Applications. Because the app isn't notarized by Apple, macOS says it "can't be opened" or "Apple could not verify…". Click **Done**.
 4. Open **System Settings → Privacy & Security**, scroll down to the message about StorageHub and click **Open Anyway**. Confirm with your password or Touch ID.
-5. StorageHub appears in the menu bar (a drive icon). It has no Dock icon.
+5. StorageHub appears in the menu bar (a drive icon). It shows a Dock icon only while one of its windows is open.
 
 If **Open Anyway** doesn't appear, run this in Terminal. It only removes the download quarantine flag from this one app:
 ```bash

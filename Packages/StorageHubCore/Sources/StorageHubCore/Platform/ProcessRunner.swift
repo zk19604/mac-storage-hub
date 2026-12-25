@@ -87,7 +87,7 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
             return FileManager.default.isExecutableFile(atPath: name) ? name : nil
         }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._+-"))
-        guard name.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        guard name.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         return searchDirectories.map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
@@ -112,14 +112,32 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
         }
         guard let executable = resolve(spec.executable) else { return CommandResult(status: .notInstalled) }
         let path = searchDirectories.joined(separator: ":")
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Self.execute(executable, spec: spec, path: path))
+        let cancellation = CancellationFlag()
+        // Cancelling the calling task (a cancelled scan, a closed window) kills the process group instead of
+        // leaving a hung tool such as a wedged `docker system df` to run out its full timeout.
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: Self.execute(executable, spec: spec, path: path, cancellation: cancellation))
+                }
             }
+        } onCancel: {
+            cancellation.cancel()
         }
     }
 
-    private static func execute(_ executable: String, spec: CommandSpec, path: String) -> CommandResult {
+    /// Set from any thread; the execute loop polls it every few milliseconds and does the kill itself, so the
+    /// pid is never signalled after it has been reaped.
+    private final class CancellationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        func cancel() { lock.withLock { cancelled = true } }
+        var isCancelled: Bool { lock.withLock { cancelled } }
+    }
+
+    private static func execute(_ executable: String, spec: CommandSpec, path: String,
+                                cancellation: CancellationFlag) -> CommandResult {
+        if cancellation.isCancelled { return CommandResult(status: .failedToLaunch("Cancelled")) }
         // posix_spawn creates the process group before exec; a timeout can kill descendants even when
         // the original tool has already exited and a descendant still holds a pipe open.
         var outFD: [Int32] = [-1, -1], errFD: [Int32] = [-1, -1]
@@ -167,11 +185,12 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
         var openStreams = Set([outFD[0], errFD[0]])
         var buffer = [UInt8](repeating: 0, count: 16384)
         var status: Int32 = 0
-        var exited = false, timedOut = false
+        var exited = false, timedOut = false, cancelled = false
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(spec.timeout * 1_000_000_000)
         while !exited || !openStreams.isEmpty {
-            if DispatchTime.now().uptimeNanoseconds >= deadline {
-                timedOut = true
+            if cancellation.isCancelled { cancelled = true }
+            if cancelled || DispatchTime.now().uptimeNanoseconds >= deadline {
+                timedOut = !cancelled
                 kill(-pid, SIGKILL)
                 if !exited { while waitpid(pid, &status, 0) < 0 && errno == EINTR {} }
                 break
@@ -190,6 +209,7 @@ public final class LocalProcessRunner: ProcessRunner, @unchecked Sendable {
             var pollFDs = openStreams.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
             _ = poll(&pollFDs, nfds_t(pollFDs.count), 5)
         }
+        if cancelled { return CommandResult(status: .failedToLaunch("Cancelled")) }
         let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
         return CommandResult(status: timedOut ? .timedOut : .exited(code),
                              stdout: String(decoding: out, as: UTF8.self), stderr: String(decoding: err, as: UTF8.self))

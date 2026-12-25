@@ -359,14 +359,16 @@ struct SheetCheckbox: View {
 struct SheetTabs<Tab: Hashable>: View {
     let tabs: [(Tab, String)]
     @Binding var selection: Tab
+    var size: CGFloat = 11
+    var spacing: CGFloat = 10
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: spacing) {
             ForEach(Array(tabs.enumerated()), id: \.offset) { index, item in
-                if index > 0 { MonoLabel("/", size: 11) }
+                if index > 0 { MonoLabel("/", size: size) }
                 Button { selection = item.0 } label: {
                     VStack(spacing: 3) {
-                        MonoLabel(item.1, size: 11, color: selection == item.0 ? Theme.ink : Theme.graphite)
+                        MonoLabel(item.1, size: size, color: selection == item.0 ? Theme.ink : Theme.graphite)
                         Rectangle().fill(selection == item.0 ? Theme.ink : .clear).frame(height: Theme.line)
                     }
                     .contentShape(Rectangle())

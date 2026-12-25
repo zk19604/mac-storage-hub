@@ -65,9 +65,11 @@ final class AppModel {
     let projects = ProjectsModel()
     let updates: UpdateModel
     @ObservationIgnored let scheduler = Scheduler()
+    @ObservationIgnored private let dock = DockPresence()
     /// Set by an always-present view so non-view code (notifications, panels) can open windows.
     @ObservationIgnored var openWindow: ((String) -> Void)?
     @ObservationIgnored private var lastHistoryRecord = Date.distantPast
+    @ObservationIgnored private var lastTrashMeasure = Date.distantPast
 
     /// Sidebar selection, here so the popover can open a specific section.
     var mainSection: MainSection? = .overview
@@ -87,6 +89,7 @@ final class AppModel {
     @ObservationIgnored private let cache: ScanCacheStore
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var rescanRequested = false
     @ObservationIgnored private var cleanTask: Task<Void, Never>?
 
     init() {
@@ -152,10 +155,14 @@ final class AppModel {
         return spec.display
     }
 
+    /// `includeDownloads` also covers other apps' containers (Docker's disk image, aerial downloads): both can
+    /// raise a macOS privacy prompt, so both wait for Full Disk Access or the user's opt-in.
     nonisolated static func liveTargets(home: URL, fs: FileSystem, running: RunningApps, includeDownloads: Bool) -> [CleanupTarget] {
-        TargetRegistry.staticTargets(.init(home: home))
-            + TargetRegistry.libraryCacheTargets(context: .init(home: home), fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
-            + (includeDownloads ? TargetRegistry.downloadsTargets(context: .init(home: home), fs: fs) : [])
+        let context = TargetRegistry.Context(home: home)
+        return TargetRegistry.staticTargets(context)
+            + TargetRegistry.libraryCacheTargets(context: context, fs: fs, runningBundleIDs: running.runningBundleIdentifiers())
+            + TargetRegistry.chromeProfileCacheTargets(context: context, fs: fs)
+            + (includeDownloads ? TargetRegistry.downloadsTargets(context: context, fs: fs) + TargetRegistry.containerTargets(context) : [])
     }
 
     var safeReclaimableBytes: Int64 {
@@ -281,6 +288,7 @@ final class AppModel {
         if let snapshot = await cache.load() {
             apply(snapshot.targets, snapshot.artifacts, date: snapshot.date, preselect: true)
         }
+        await remeasureAfterAccessChange()
         await reloadHistory()
     }
 
@@ -292,14 +300,69 @@ final class AppModel {
         fdaStatus = FullDiskAccess.check(fs: fs, home: home)
     }
 
+    /// macOS relaunches the app (or the user switches back to it) after Full Disk Access is granted. Results from
+    /// before the grant kept saying "Needs Full Disk Access" until a manual rescan, so measure just those again.
+    func remeasureAfterAccessChange() async {
+        refreshFDA()
+        guard fdaStatus == .granted, !isScanning, !isCleaning else { return }
+        for target in targets where scans[target.id]?.state == .needsFullDiskAccess {
+            let fresh = await scanner.measure(target)
+            if isScanning || isCleaning { return }
+            scans[target.id] = fresh
+        }
+    }
+
+    // MARK: - Trash
+
+    /// Only a definite "no" counts; if access can't be determined, the preview itself shows what is readable.
+    var trashNeedsAccess: Bool { fdaStatus == .denied }
+
+    var trashBytes: Int64? {
+        guard let scan = scans["trash"], scan.state == .ok else { return nil }
+        return scan.bytes
+    }
+
+    /// The app came to the front: pick up a new access grant, and what Finder did to the Trash since. Sizing the
+    /// Trash walks every file in it, so at most once a minute.
+    func appBecameActive() async {
+        await remeasureAfterAccessChange()
+        guard !trashNeedsAccess, !isScanning, !isCleaning, Date().timeIntervalSince(lastTrashMeasure) >= 60 else { return }
+        await measureTrash()
+    }
+
+    private func measureTrash() async {
+        guard !trashNeedsAccess, let trash = targets.first(where: { $0.id == "trash" }) else { return }
+        lastTrashMeasure = Date()
+        scans["trash"] = await scanner.measure(trash)
+    }
+
     // MARK: - Scan
 
+    /// Folders the project scan covers: the ones the user added, plus (unless turned off) every project discovery
+    /// found. Scan, preview and the Cleaner's root check all use this one list, so a discovered project's
+    /// node_modules can be cleaned through the same preview as a tracked one.
+    var scanRoots: [URL] {
+        var seen: Set<String> = []
+        var roots: [URL] = []
+        let discovered = settings.scanDiscoveredProjects ? (projects.result?.suggestions.map(\.url) ?? []) : []
+        for url in settings.projectRoots.map({ URL(fileURLWithPath: $0) }) + discovered {
+            let standard = url.standardizedFileURL
+            if seen.insert(standard.path).inserted { roots.append(standard) }
+        }
+        return roots
+    }
+
     func startScan() {
-        guard !isScanning else { return }
+        // A request during a scan (e.g. adding a project folder) used to be dropped, so the new folder's
+        // node_modules and builds never showed until the next manual rescan. Queue one follow-up instead.
+        guard !isScanning else { rescanRequested = true; return }
         scanTask = Task { await runScan() }
     }
 
-    func cancelScan() { scanTask?.cancel() }
+    func cancelScan() {
+        rescanRequested = false
+        scanTask?.cancel()
+    }
 
     private func runScan() async {
         isScanning = true
@@ -321,8 +384,11 @@ final class AppModel {
         var found: [ProjectArtifact] = []
         if !Task.isCancelled {
             scanLabel = "Scanning projects…"
+            if settings.scanDiscoveredProjects { await projects.search() }
+            let roots = scanRoots
+            targetBox.setRoots(roots.map(\.path))
             let config = ArtifactScanConfig(
-                roots: settings.projectRoots.map { URL(fileURLWithPath: $0) },
+                roots: roots,
                 staleDays: settings.staleDays, minimumBytes: 512 * 1024)
             found = await artifactScanner.scan(config) { [weak self] progress in
                 Task { @MainActor in
@@ -343,6 +409,10 @@ final class AppModel {
         scanFraction = 1
         isScanning = false
         scanLabel = ""
+        if rescanRequested {
+            rescanRequested = false
+            startScan()
+        }
     }
 
     private func apply(_ results: [TargetScan], _ found: [ProjectArtifact], date: Date, preselect: Bool) {
@@ -385,14 +455,18 @@ final class AppModel {
         guard !isPreparingPlan, !isCleaning else { return }
         isPreparingPlan = true
         running.refresh()
-        targetBox.setRoots(settings.projectRoots)
+        // After a relaunch the cached scan can list artifacts in discovered projects before discovery has run;
+        // without this the preview would silently drop them.
+        if !artifactIDs.isEmpty, settings.scanDiscoveredProjects, projects.result == nil { await projects.search() }
+        let roots = scanRoots
+        targetBox.setRoots(roots.map(\.path))
         // Rebuild from live registry and rediscover selected artifacts; cached paths are never authority.
         let liveTargets = Self.liveTargets(home: home, fs: fs, running: running, includeDownloads: targetBox.includeDownloads())
         targets = liveTargets
         targetBox.set(liveTargets)
         let fresh = await scanner.scan(liveTargets.filter { targetIDs.contains($0.id) })
         let liveArtifacts = artifactIDs.isEmpty ? [] : await artifactScanner.scan(ArtifactScanConfig(
-            roots: settings.projectRoots.map { URL(fileURLWithPath: $0) }, staleDays: settings.staleDays))
+            roots: roots, staleDays: settings.staleDays))
         let built = await cleaner.makePlan(
             targets: liveTargets, scans: Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), artifacts: liveArtifacts,
             selection: CleanSelection(targetIDs: targetIDs, artifactIDs: artifactIDs),
@@ -407,7 +481,7 @@ final class AppModel {
     func execute(dryRun: Bool) {
         guard let plan, !isCleaning else { return }
         running.refresh()
-        targetBox.setRoots(settings.projectRoots)
+        targetBox.setRoots(scanRoots.map(\.path))
         isCleaning = true
         liveResults = []
         cleanTask = Task {
@@ -443,6 +517,8 @@ final class AppModel {
         for target in targets where touched.contains(target.id) {
             scans[target.id] = await scanner.measure(target)
         }
+        // Cleaning moves things into the Trash, so its size in the sidebar changes too.
+        if !touched.contains("trash") { await measureTrash() }
         selectedTargetIDs = selectedTargetIDs.filter { id in targets.first { $0.id == id }.map(isSelectable) ?? false }
         lastScanDate = lastScanDate ?? Date()
         if let date = lastScanDate {

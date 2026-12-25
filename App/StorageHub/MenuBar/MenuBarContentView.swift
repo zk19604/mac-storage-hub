@@ -13,9 +13,10 @@ struct MenuBarContentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("storagehub").font(.system(size: 13, weight: .black).width(.expanded))
-                Rule()
-                SheetTabs(tabs: [(.storage, "storage"), (.apps, "apps"), (.health, "health")], selection: $tab)
+                Text("storagehub").font(.system(size: 13, weight: .black).width(.expanded)).lineLimit(1).fixedSize()
+                Rule().frame(minWidth: 8)
+                SheetTabs(tabs: [(.storage, "storage"), (.apps, "apps"), (.health, "health")], selection: $tab, size: 10, spacing: 8)
+                    .fixedSize()
                 if model.health.hasUnseenSerious { SignalMark(size: 9, accessibility: "New security findings") }
             }
             .padding(.horizontal, 14)
@@ -50,7 +51,7 @@ struct MenuBarContentView: View {
             .padding(.vertical, 10)
             .overlay(alignment: .top) { Rule() }
         }
-        .frame(width: 340)
+        .frame(width: 360)
         .background(Theme.paper)
         .foregroundStyle(Theme.ink)
         .onAppear { model.refreshDisk() }

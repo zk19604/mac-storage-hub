@@ -67,11 +67,16 @@ public actor Cleaner {
 
         let artifactsByID = Dictionary(artifacts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for id in selection.artifactIDs.sorted() {
-            guard let artifact = artifactsByID[id], validArtifact(artifact.url, kind: artifact.kind) else { continue }
-            items.append(pathItem(
+            guard let artifact = artifactsByID[id] else { continue }
+            var item = pathItem(
                 targetID: artifact.kind.targetID, name: "\(artifact.projectName) / \(artifact.kind.displayName)",
                 risk: .review, url: artifact.url, bytes: artifact.bytes, method: policy.method(for: .review),
-                warnings: []))
+                warnings: [])
+            // Shown as blocked, never dropped: a silently missing row made the preview say "nothing to clean".
+            if item.refusal == nil, !validArtifact(artifact.url, kind: artifact.kind) {
+                item.refusal = "Not a build folder inside one of your projects"
+            }
+            items.append(item)
         }
 
         let (deduped, removed) = Self.dropOverlaps(items)
@@ -167,11 +172,17 @@ public actor Cleaner {
                           method: DeletionMethod, warnings: [String]) -> CleanPlanItem {
         var canonical: URL?
         var refusal: String?
-        do { canonical = try safety.validate(url) } catch { refusal = "\(error)" }
+        do { canonical = try validatedPath(url, targetID: targetID) } catch { refusal = "\(error)" }
         return CleanPlanItem(
             id: "\(targetID)|\(url.path)", targetID: targetID, name: name, risk: risk, action: .removePath(url),
             method: method, fallbackMethod: method, estimatedBytes: bytes, canonicalPath: canonical,
             warnings: warnings, refusal: refusal)
+    }
+
+    /// Only project artifacts get the build-folder exception; every other target uses the plain rules.
+    private func validatedPath(_ url: URL, targetID: String) throws -> URL {
+        guard ArtifactKind.allCases.contains(where: { $0.targetID == targetID }) else { return try safety.validate(url) }
+        return try safety.validateBuildFolder(url, projectRoots: projectRoots() ?? [])
     }
 
     private func reason(for url: URL) -> String {
@@ -264,7 +275,7 @@ public actor Cleaner {
         guard !fs.isSymlink(url), fs.isDirectory(url) else { return false }
         if let roots = projectRoots() {
             guard roots.contains(where: { root in
-                guard !fs.isSymlink(root), let canonical = try? safety.validate(url) else { return false }
+                guard !fs.isSymlink(root), let canonical = try? safety.validateBuildFolder(url, projectRoots: roots) else { return false }
                 let base = fs.resolvingSymlinks(root).standardizedFileURL.path
                 return canonical.path.hasPrefix(base + "/")
             }) else { return false }
@@ -329,7 +340,7 @@ public actor Cleaner {
             return makeResult(item, .refused("No validated path"), reclaimed: 0, paths: [])
         }
         let current: URL
-        do { current = try safety.validate(url) } catch {
+        do { current = try validatedPath(url, targetID: item.targetID) } catch {
             return makeResult(item, .refused("\(error)"), reclaimed: 0, paths: [])
         }
         guard current.path == planned.path else {

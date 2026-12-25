@@ -137,6 +137,8 @@ private struct StorageSettings: View {
                     Note("No folders. Add one to find stale node_modules and build output.")
                 }
                 Button("Add folder…") { addFolder() }
+                Toggle("Also scan projects found automatically", isOn: $settings.scanDiscoveredProjects)
+                Note("Measures node_modules, builds and virtual environments in every project on the Projects page, not only the folders above.")
                 Picker("Stale after", selection: $settings.staleDays) {
                     ForEach(AppSettings.staleOptions, id: \.self) { Text("\($0) days").tag($0) }
                 }

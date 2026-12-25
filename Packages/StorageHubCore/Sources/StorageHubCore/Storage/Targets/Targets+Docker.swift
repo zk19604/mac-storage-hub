@@ -1,7 +1,8 @@
 import Foundation
 
 extension TargetRegistry {
-    static let dockerDF = CommandSpec("docker", ["system", "df", "--format", "{{json .}}"], timeout: 60)
+    /// A wedged Docker Desktop accepts the socket connection and never answers; a healthy daemon replies in seconds.
+    static let dockerDF = CommandSpec("docker", ["system", "df", "--format", "{{json .}}"], timeout: 20)
 
     static func dockerTargets(_ c: Context) -> [CleanupTarget] {
         func target(_ id: String, _ name: String, _ resource: DockerResource, _ explanation: String,

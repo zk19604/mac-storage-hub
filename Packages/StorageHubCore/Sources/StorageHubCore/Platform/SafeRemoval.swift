@@ -51,7 +51,9 @@ enum SafeRemoval {
     static func remove(_ url: URL) throws {
         let (fd, name) = try parent(of: url)
         defer { close(fd) }
-        var budget = 100_000
+        // Bounds the work, not safety (depth, device and inode checks do that). 100,000 left a large Trash or
+        // node_modules half-deleted when permanent deletion was on.
+        var budget = 10_000_000
         try remove(name, parent: fd, depth: 0, budget: &budget)
     }
 

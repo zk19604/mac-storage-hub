@@ -7,6 +7,28 @@ public struct ScanProgress: Sendable, Equatable {
     public let lastFinished: String?
 }
 
+/// Counts finished targets across the scan's task groups so progress stays monotonic.
+final class ProgressCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completed = 0
+    private let total: Int
+    private let onProgress: (@Sendable (ScanProgress) -> Void)?
+
+    init(total: Int, onProgress: (@Sendable (ScanProgress) -> Void)?) {
+        self.total = total
+        self.onProgress = onProgress
+    }
+
+    func finished(_ id: String) {
+        guard let onProgress else { return }
+        let progress = lock.withLock { () -> ScanProgress in
+            completed += 1
+            return ScanProgress(completed: completed, total: total, lastFinished: id)
+        }
+        onProgress(progress)
+    }
+}
+
 /// Runs each distinct command once per scan, even when several targets share it (docker system df).
 final class CommandMemo: @unchecked Sendable {
     private let runner: ProcessRunner
@@ -43,32 +65,48 @@ public actor StorageScanner {
         self.maxConcurrent = max(1, maxConcurrent)
     }
 
-    /// Scans with a bounded task group. Cancelling the calling task stops promptly and returns what finished.
+    /// Scans with bounded task groups. Cancelling the calling task stops promptly and returns what finished.
+    /// Tool-backed targets get their own slots: they mostly wait on a subprocess, and a hung one (Docker Desktop
+    /// with a wedged daemon) used to occupy every slot until its timeout, stalling all folder measurements.
     public func scan(_ targets: [CleanupTarget],
                      onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async -> [TargetScan] {
         let fda = FullDiskAccess.check(fs: fs, home: home)
         let memo = CommandMemo(runner: runner)
-        let fs = self.fs, clock = self.clock
-        var results: [String: TargetScan] = [:]
-        var next = 0
+        let fs = self.fs, clock = self.clock, limit = maxConcurrent
+        let counter = ProgressCounter(total: targets.count, onProgress: onProgress)
+        func isCommand(_ target: CleanupTarget) -> Bool {
+            if case .command = target.detection { return true }
+            return false
+        }
+        let commands = targets.filter(isCommand)
+        let folders = targets.filter { !isCommand($0) }
 
-        await withTaskGroup(of: TargetScan.self) { group in
-            func addNext() {
-                guard next < targets.count, !Task.isCancelled else { return }
-                let target = targets[next]
-                next += 1
-                group.addTask {
-                    await Self.measure(target, fs: fs, memo: memo, fda: fda, now: clock.now)
+        @Sendable func run(_ batch: [CleanupTarget]) async -> [TargetScan] {
+            var results: [TargetScan] = []
+            var next = 0
+            await withTaskGroup(of: TargetScan.self) { group in
+                func addNext() {
+                    guard next < batch.count, !Task.isCancelled else { return }
+                    let target = batch[next]
+                    next += 1
+                    group.addTask {
+                        await Self.measure(target, fs: fs, memo: memo, fda: fda, now: clock.now)
+                    }
+                }
+                for _ in 0..<min(limit, batch.count) { addNext() }
+                while let scan = await group.next() {
+                    results.append(scan)
+                    counter.finished(scan.id)
+                    if Task.isCancelled { group.cancelAll() } else { addNext() }
                 }
             }
-            for _ in 0..<min(maxConcurrent, targets.count) { addNext() }
-            while let scan = await group.next() {
-                results[scan.id] = scan
-                onProgress?(ScanProgress(completed: results.count, total: targets.count, lastFinished: scan.id))
-                if Task.isCancelled { group.cancelAll() } else { addNext() }
-            }
+            return results
         }
-        return targets.compactMap { results[$0.id] }
+
+        async let toolResults = run(commands)
+        let folderResults = await run(folders)
+        let all = Dictionary((folderResults + (await toolResults)).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return targets.compactMap { all[$0.id] }
     }
 
     /// Re-measure one target, e.g. after cleaning it.
@@ -119,8 +157,10 @@ public actor StorageScanner {
             case .exited, .timedOut, .failedToLaunch:
                 if !fallback.isEmpty { return scan(fallback) }
                 // `docker system df` fails when Docker Desktop isn't running; that's expected, not an error.
+                // A timeout means it is running but wedged, which the user fixes differently (restart Docker).
                 if spec.executable == "docker" {
-                    return TargetScan(id: target.id, state: .unavailable("Docker not running"), scannedAt: now)
+                    let reason = result.status == .timedOut ? "Docker isn't responding" : "Docker not running"
+                    return TargetScan(id: target.id, state: .unavailable(reason), scannedAt: now)
                 }
                 // Without Xcode, /usr/bin/xcrun exists but can't find simctl. That means "no Xcode", not a fault.
                 if spec.executable == "xcrun" {
@@ -149,12 +189,14 @@ public actor StorageScanner {
             total.bytes += size.bytes
             total.fileCount += size.fileCount
             total.hadPermissionErrors = total.hadPermissionErrors || size.hadPermissionErrors
+            total.truncated = total.truncated || size.truncated
         }
         // With Full Disk Access granted, leftover permission errors are ordinary (root-owned files);
         // without it, they almost always mean macOS is hiding the folder from us.
         let state: TargetState = total.hadPermissionErrors && fda != .granted ? .needsFullDiskAccess : .ok
+        let note = total.truncated && !Task.isCancelled ? "Too many files to count them all; at least this much" : nil
         return TargetScan(id: target.id, bytes: total.bytes, state: state, resolvedPaths: existing,
-                          detail: detail, scannedAt: now)
+                          detail: detail ?? note, scannedAt: now)
     }
 }
 

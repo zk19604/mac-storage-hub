@@ -109,7 +109,7 @@ All surfaces use `plate` with a 1-hairline `mid` outline. No window shadow beyon
 - States via glyph, not color: normal, low space (glyph gains an inner dash), thermal serious+ (glyph with a tick mark), finding present (small dot).
 - Click opens the popover. Right-click: Refresh, Settings, Quit.
 
-## 6. Popover (340 pt wide)
+## 6. Popover (360 pt wide)
 Header band: `storagehub` wordmark, a rule, then three tabs as mono text separated by slashes: **STORAGE / APPS / HEALTH**. Active tab is `ink` with a 1 pt underline; others `graphite`. A red asterisk appears in the band when there are unseen medium/high findings. Footer: Open · Settings · Quit.
 
 ### Storage tab
@@ -148,7 +148,7 @@ Header band: `storagehub` wordmark, a rule, then three tabs as mono text separat
 - Persistent footnote: "/heuristics, not antivirus/" with pointers to KnockKnock, BlockBlock and XProtect.
 
 ## 6b. Main window
-An index rail on the left (`sheet` band): wordmark, then numbered sections `01 Overview`, `02 Clean`, `03 Projects`, `04 Apps & Memory`, `05 Health`, `06 History`, each with a mono caption ("DISK / RECLAIMABLE"); the selected section is an `ink` block with `onInk` text. ⌘1–⌘6 switch sections. Footer: update banner (when one exists), battery-saver marker, Weekly report, Settings. Each page starts with a sheet header: `storagehub ——— PAGE / PART ——— 2026`.
+An index rail on the left (`sheet` band): wordmark, then numbered sections `01 Overview`, `02 Clean`, `03 Projects`, `04 Apps & Memory`, `05 Health`, `06 History`, each with a mono caption ("DISK / RECLAIMABLE"); the selected section is an `ink` block with `onInk` text. ⌘1–⌘6 switch sections. Footer: update banner (when one exists), battery-saver marker, Empty trash (with its size; opens the preview), Weekly report, Settings. Each page starts with a sheet header: `storagehub ——— PAGE / PART ——— 2026`.
 
 ## 7. Morning greeting
 - Small panel near the menu bar (or a notification, user setting). Hairline outline, `plate` fill, auto-dismiss after about 20 s unless hovered.
